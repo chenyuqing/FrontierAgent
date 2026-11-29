@@ -199,7 +199,7 @@ private struct ResearchView: View {
         if item.role == "image", let path = item.imagePath, let url = model.fileURL(path) {
             GeneratedImageView(url: url, prompt: item.text)
         } else if item.role == "user" {
-            HStack { Spacer(minLength: 24); VStack(alignment: .trailing, spacing: 2) { Text(item.text).textSelection(.enabled); MessageCopyButton(text: item.text, role: item.role, id: item.id) }.padding(16).background(FAStyle.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 18)) }
+            HStack { Spacer(minLength: 24); VStack(alignment: .trailing, spacing: 2) { MarkdownView(text: item.text); MessageCopyButton(text: item.text, role: item.role, id: item.id) }.padding(16).background(FAStyle.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 18)) }
         } else if item.role == "notice" { Label(item.text, systemImage: "info.circle").font(.callout).foregroundStyle(.secondary).padding(16).frame(maxWidth: .infinity, alignment: .leading).background(FAStyle.fill, in: RoundedRectangle(cornerRadius: 14)) }
         else { VStack(alignment: .leading, spacing: 2) { MarkdownView(text: item.text); MessageCopyButton(text: item.text, role: item.role, id: item.id) } }
     }

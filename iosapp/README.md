@@ -3,6 +3,13 @@
 SwiftUI 原生 iPhone / iPad 应用，最低 iOS 17。研究、文件、历史、设置和报告均由原生界面显示；
 WKWebView 只用于访问资料网页。模型仍需联网访问用户配置的服务商，电脑可以关机。
 
+## 数学与表格显示（0.2.4 / build 6）
+
+与 Mac 共用 `shared/FrontierRichText`，通过 SwiftUI / SwiftMath 原生显示行内和独立 LaTeX 公式。
+表格各列宽度一致、遵守对齐标记、补齐缺列，长表和独立长公式可横向滚动。
+代码保留空白，复制保留完整源文。数学渲染不依赖 WKWebView、CDN 或在线服务。
+本版在 iPhone 模拟器检查实际聊天页面；未将本版安装到个人 iPhone，也未发布 TestFlight。
+
 ## 复制消息与后台运行（0.2.3）
 
 发送内容与模型回复（含研究报告）下方都提供“复制”，点击后显示“已复制”，复制完整原文、Markdown、代码、换行和 emoji。

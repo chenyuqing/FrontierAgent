@@ -45,6 +45,17 @@ jobs:
           Get-ChildItem windowsapp/dist -File | Where-Object { $_.Extension -in '.zip', '.exe' } | ForEach-Object {
             (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower() + '  ' + $_.Name
           } | Set-Content windowsapp/dist/SHA256SUMS.txt
+      - name: Install, launch installed renderer, uninstall
+        shell: pwsh
+        run: |
+          $installDir = Join-Path $env:RUNNER_TEMP 'FA install smoke'
+          $setup = Start-Process windowsapp/dist/FrontierAgent-windows-0.1.0-x64-Setup.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$installDir`"" -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "Install failed: $($setup.ExitCode)" }
+          $check = Start-Process (Join-Path $installDir 'FrontierAgent.exe') -ArgumentList '--render-check', "$PWD/windowsapp/artifacts/installed" -Wait -PassThru
+          if ($check.ExitCode -ne 0 -or -not (Test-Path windowsapp/artifacts/installed/result.txt)) { throw 'Installed app failed to render' }
+          $uninstall = Start-Process (Join-Path $installDir 'unins000.exe') -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
+          if ($uninstall.ExitCode -ne 0) { throw "Uninstall failed: $($uninstall.ExitCode)" }
+          if (Test-Path (Join-Path $installDir 'FrontierAgent.exe')) { throw 'Uninstall left the app executable' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

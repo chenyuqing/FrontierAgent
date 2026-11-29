@@ -16,6 +16,8 @@ DEVLOG 中的历史本地提交编号仅是当时的开发记录，不保证在�
 - `androidapp/`：独立运行的原生 Android 应用、研究引擎、浏览器/文件工具、Codex CLI、构建与测试。
 - `iosapp/`：原生 SwiftUI、相同研究流程、多模型组、生图、重试、内嵌 CLI 及原生转发。
 - `macapp/`、`apodex/bridge/`：原生 macOS 客户端与结构化桌面桥接。
+- `windowsapp/`：原生 WPF 界面、WSL2 研究引擎桥接、Windows ego-browser 转发、DPAPI 与安装程序。
+- `shared/FrontierRichText/`：iOS / macOS 共用原生 Markdown 和数学渲染；Android / Windows 使用平台原生数学组件。
 - `frontier_agent/infra/codex_cli_client.py`、`run-codex.sh`：桌面官方 CLI 接入与独立启动入口。
 - `plugins/tools/ego_browser.py`：桌面资料检索浏览器适配。
 - `docs/mobile/`、NOTICE、第三方许可清单：对外开发状态、验证范围、截图及归属说明。

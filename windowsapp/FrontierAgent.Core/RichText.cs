@@ -9,20 +9,14 @@ public static partial class RichText
     [GeneratedRegex(@"^:?-{3,}:?$")] private static partial Regex TableRule();
     public static string[] Cells(string line)
     {
-        var value = line.Trim(); var list = new List<string>(); var cell = new StringBuilder(); int fence = 0; char math = '\0';
+        var value = line.Trim(); var list = new List<string>(); var cell = new StringBuilder();
         for (int i = value.StartsWith('|') ? 1 : 0; i < value.Length;)
         {
+            var span = Span(value, i);
+            if (span is { } part) { cell.Append(value.AsSpan(i, part.End-i)); i = part.End; continue; }
             char c = value[i];
-            if (c == '\\' && i + 1 < value.Length) { if (fence == 0 && value[i+1] == '(') math = '('; if (fence == 0 && value[i+1] == ')' && math == '(') math = '\0'; cell.Append(c).Append(value[i+1]); i += 2; continue; }
-            if (c == '`' && math == '\0')
-            {
-                int n = 1; while (i+n < value.Length && value[i+n] == '`') n++;
-                if (fence == 0) fence = n; else if (fence == n) fence = 0;
-                cell.Append('`', n); i += n; continue;
-            }
-            if (c == '$' && fence == 0 && math != '(') math = math == '\0' ? '$' : '\0';
-            if (c == '|' && fence == 0 && math == '\0') { list.Add(cell.ToString().Trim()); cell.Clear(); }
-            else cell.Append(c);
+            if (c == '\\' && i+1 < value.Length) { cell.Append(c).Append(value[i+1]); i += 2; continue; }
+            if (c == '|') { list.Add(cell.ToString().Trim()); cell.Clear(); } else cell.Append(c);
             i++;
         }
         if (!value.EndsWith('|') || cell.Length > 0) list.Add(cell.ToString().Trim());
@@ -74,30 +68,51 @@ public static partial class RichText
         }
         return blocks;
     }
+    private static (string Kind, int Start, int Close, int End)? Span(string source, int i)
+    {
+        if (source[i] == '`')
+        {
+            int n = source[i..].TakeWhile(x => x == '`').Count();
+            for (int j = i+n; j < source.Length;)
+            {
+                if (source[j] == '`')
+                {
+                    int run = source[j..].TakeWhile(x => x == '`').Count();
+                    if (run == n) return ("code", i+n, j, j+n);
+                    j += run;
+                }
+                else j++;
+            }
+            return null;
+        }
+        bool slash = source[i..].StartsWith(@"\("), dollar = source[i] == '$' && i+1 < source.Length && !char.IsWhiteSpace(source[i+1]) && source[i+1] != '$';
+        if (!slash && !dollar) return null;
+        int size = slash ? 2 : 1;
+        for (int j = i+size; j < source.Length && source[j] != '\n';)
+        {
+            bool closing = slash ? source[j..].StartsWith(@"\)") : source[j] == '$';
+            if (closing)
+            {
+                if (j == i+size || char.IsWhiteSpace(source[j-1]) || (!slash && j+1 < source.Length && char.IsDigit(source[j+1]))) return null;
+                return ("math", i+size, j, j+size);
+            }
+            j += source[j] == '\\' && j+1 < source.Length ? 2 : 1;
+        }
+        return null;
+    }
     public static List<InlinePart> Inline(string source)
     {
         var parts = new List<InlinePart>(); var text = new StringBuilder();
         void Flush() { if (text.Length > 0) { parts.Add(new("text", text.ToString())); text.Clear(); } }
         for (int i = 0; i < source.Length;)
         {
-            if (source[i] == '`')
+            if (Span(source, i) is { } part)
+            { Flush(); parts.Add(new(part.Kind, source[part.Start..part.Close])); i = part.End; continue; }
+            if (source[i] == '\\' && i+1 < source.Length)
             {
-                int n = source[i..].TakeWhile(x => x == '`').Count(); var marker = new string('`', n);
-                int end = source.IndexOf(marker, i+n, StringComparison.Ordinal);
-                if (end >= 0) { Flush(); parts.Add(new("code", source[(i+n)..end])); i = end+n; continue; }
+                if (source[i+1] is '(' or '[') { Flush(); parts.Add(new("code", source[i..])); break; }
+                text.Append(source[i]).Append(source[i+1]); i += 2;
             }
-            bool slash = source[i..].StartsWith(@"\("), dollar = source[i] == '$' && i+1 < source.Length && !char.IsWhiteSpace(source[i+1]) && source[i+1] != '$';
-            if (slash || dollar)
-            {
-                int n = slash ? 2 : 1; var close = slash ? @"\)" : "$"; int end = source.IndexOf(close, i+n, StringComparison.Ordinal);
-                if (end > i+n)
-                {
-                    var latex = source[(i+n)..end];
-                    if (!latex.Contains('\n') && !char.IsWhiteSpace(latex[^1]) && (slash || !Regex.IsMatch(latex, @"^[\d.,]+$")))
-                    { Flush(); parts.Add(new("math", latex)); i = end+close.Length; continue; }
-                }
-            }
-            if (source[i] == '\\' && i+1 < source.Length) { text.Append(source[i]).Append(source[i+1]); i += 2; }
             else text.Append(source[i++]);
         }
         Flush(); return parts;

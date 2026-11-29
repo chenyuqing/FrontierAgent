@@ -2,9 +2,9 @@ name: Mobile source checks
 on:
   push:
     branches: [main]
-    paths: ['androidapp/**', 'iosapp/**', '.github/workflows/mobile-checks.yml']
+    paths: ['androidapp/**', 'iosapp/**', 'shared/FrontierRichText/**', '.github/workflows/mobile-checks.yml']
   pull_request:
-    paths: ['androidapp/**', 'iosapp/**', '.github/workflows/mobile-checks.yml']
+    paths: ['androidapp/**', 'iosapp/**', 'shared/FrontierRichText/**', '.github/workflows/mobile-checks.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -34,4 +34,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Shared Swift checks (no embedded binary download)
-        run: bash iosapp/Scripts/check.sh
+        run: |
+          bash iosapp/Scripts/check.sh
+          swift run --package-path shared/FrontierRichText RichTextChecks

@@ -20,6 +20,26 @@ struct FrontierApp: App {
                 TranscriptItem(role: "assistant", text: "## 回复示例\n\n**完整内容**与代码：\n```swift\nlet count = 2\n```\n末行 🐶")
             ]
         }
+        if testing && args.contains("--ui-richtext-demo") {
+            model.session.messages = [TranscriptItem(role: "assistant", text: #"""
+            # 数学与表格
+            行内 $E=mc^2$ 与 \(\alpha+\beta\)。
+
+            $$
+            x=\frac{-b \pm \sqrt{b^2-4ac}}{2a}
+            $$
+
+            | 项目 | 数值 | 说明 |
+            | :--- | ---: | :---: |
+            | 分式 | $\frac{1}{2}$ | 对齐 |
+            | `x|y` | 12.5 | A\|B |
+            | 缺列 | |
+
+            ```python
+            value = '$literal$'
+            ```
+            """#)]
+        }
         if backgroundDemo {
             var group = model.configuration.chat; group.name = "后台验收"; group.connection.model = "fixture-background"
             do {

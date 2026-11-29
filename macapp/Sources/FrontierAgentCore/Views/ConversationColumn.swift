@@ -1,4 +1,5 @@
 import SwiftUI
+import FrontierRichText
 
 /// Centre column: transcript, status bar, composer.
 struct ConversationColumn: View {
@@ -65,8 +66,7 @@ struct TranscriptRow: View {
                 .textSelection(.enabled)
 
         case .assistant:
-            Text(entry.text)
-                .font(.system(size: 13 * scale))
+            RichMarkdownView(entry.text, size: 13 * scale)
                 .textSelection(.enabled)
 
         case .toolCall(let name, _, let dangerous):
@@ -136,8 +136,7 @@ struct TranscriptRow: View {
                         .font(.system(size: 11 * scale))
                         .foregroundStyle(.orange)
                 }
-                Text(entry.text)
-                    .font(.system(size: 13 * scale))
+                RichMarkdownView(entry.text, size: 13 * scale)
                     .textSelection(.enabled)
             }
             .padding(12)
@@ -147,8 +146,7 @@ struct TranscriptRow: View {
     }
 
     private func bubble(_ text: String, background: Color) -> some View {
-        Text(text)
-            .font(.system(size: 13 * scale))
+        RichMarkdownView(text, size: 13 * scale)
             .textSelection(.enabled)
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)

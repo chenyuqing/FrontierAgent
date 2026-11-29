@@ -335,7 +335,8 @@ public final class MainActivity extends Activity {
                 LinearLayout actions = row(); actions.addView(copyButton(body, false));
                 if (linked) actions.addView(button("查看证据", v -> researchDetails())); card.addView(actions);
             } else {
-                TextView message = text(body, 15, user ? INK : GREEN); message.setTextIsSelectable(true); Linkify.addLinks(message, Linkify.WEB_URLS); message.setLinkTextColor(GREEN); card.addView(message);
+                if (user) card.addView(MarkdownView.render(this, body, INK, GREEN));
+                TextView message = text(body, 15, user ? INK : GREEN); message.setTextIsSelectable(true); Linkify.addLinks(message, Linkify.WEB_URLS); message.setLinkTextColor(GREEN); if (!user) card.addView(message);
                 if (user) { LinearLayout actions = row(); actions.setGravity(Gravity.END); actions.addView(copyButton(body, true)); card.addView(actions); }
             }
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2); params.bottomMargin = dp(16); if (user) params.leftMargin = dp(wide ? 96 : 28); transcript.addView(card, params);

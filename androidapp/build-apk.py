@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import shutil
@@ -26,6 +27,10 @@ def main() -> None:
     if not args.sdk or not args.jdk:
         parser.error("Set ANDROID_HOME / JAVA_HOME or pass --sdk and --jdk")
     root = Path(__file__).resolve().parent
+    spec = importlib.util.spec_from_file_location("richtext_deps", root / "prepare-richtext.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    mathlib = module.prepare()
     abis = args.abi or ["arm64-v8a", "x86_64"]
     binary_hashes = json.loads((root / "codex-binaries.json").read_text())
     for abi in abis:
@@ -52,15 +57,16 @@ def main() -> None:
     manifest = (root / "app/src/main/AndroidManifest.xml").read_text()
     (build / "AndroidManifest.xml").write_text(manifest.replace('<manifest xmlns:', '<manifest package="ai.frontier.mobile" xmlns:'))
     run(tools / "aapt2", "compile", "--dir", root / "app/src/main/res", "-o", build / "resources.zip")
+    run(tools / "aapt2", "compile", "--dir", mathlib / "res", "-o", build / "math-resources.zip")
     run(tools / "aapt2", "link", "-o", build / "resources.apk", "-I", android_jar,
         "--manifest", build / "AndroidManifest.xml", "--java", build / "generated",
-        "--min-sdk-version", "26", "--target-sdk-version", "35", "--version-code", "7",
-        "--version-name", "0.6.0", "-A", root / "app/src/main/assets", build / "resources.zip")
+        "--extra-packages", "ru.noties.jlatexmath", "--auto-add-overlay", "--min-sdk-version", "26", "--target-sdk-version", "35", "--version-code", "8",
+        "--version-name", "0.6.1", "-A", root / "app/src/main/assets", "-A", mathlib / "assets", build / "resources.zip", "-R", build / "math-resources.zip")
     sources = sorted((root / "app/src/main/java").rglob("*.java")) + sorted((build / "generated").rglob("*.java"))
     run(jdk / "bin/javac", "-encoding", "UTF-8", "-source", "17", "-target", "17",
-        "-classpath", android_jar, "-d", build / "classes", *sources)
+        "-classpath", f"{android_jar}{os.pathsep}{mathlib / 'classes.jar'}", "-d", build / "classes", *sources)
     run(tools / "d8", "--lib", android_jar, "--min-api", "26", "--output", build / "dex",
-        *sorted((build / "classes").rglob("*.class")))
+        *sorted((build / "classes").rglob("*.class")), mathlib / "classes.jar")
     shutil.copy2(build / "resources.apk", build / "unsigned.apk")
     with zipfile.ZipFile(build / "unsigned.apk", "a", compression=zipfile.ZIP_DEFLATED) as apk:
         for dex in (build / "dex").glob("*.dex"):
@@ -76,7 +82,7 @@ def main() -> None:
             "-validity", "10000", "-dname", "CN=FrontierAgent Local Development")
         keystore.chmod(0o600)
     suffix = "-" + abis[0] if len(abis) == 1 else ""
-    output = root / "dist" / f"FrontierAgent-android-0.6.0{suffix}.apk"
+    output = root / "dist" / f"FrontierAgent-android-0.6.1{suffix}.apk"
     output.parent.mkdir(exist_ok=True)
     run(tools / "apksigner", "sign", "--ks", keystore, "--ks-key-alias", "fa-development",
         "--ks-pass", "pass:android", "--key-pass", "pass:android", "--out", output, build / "aligned.apk")

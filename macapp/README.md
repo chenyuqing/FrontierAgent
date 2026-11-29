@@ -1,20 +1,20 @@
 # FA for macOS
 
 原生 SwiftUI / AppKit 客户端，通过 JSONL 子进程桥接本机 Python 研究引擎。
-当前发行版 **0.1.0**，支持 **macOS 14+ / Apple Silicon**；未提供 Intel 包。
+当前发行版 **0.1.1**，支持 **macOS 14+ / Apple Silicon**；未提供 Intel 包。
 
 ## 下载与使用
 
-从 [GitHub Release](https://github.com/chenyuqing/FrontierAgent/releases/tag/mobile-v0.6.0)
-下载 `FrontierAgent-macos-0.1.0-arm64.dmg`，将 App 拖入 Applications。
-包内含安装说明、许可证和精确源码提交号。Mac 源码标签为 `macos-v0.1.0`，
-在已发布移动端 Release 中追加附件，不改动原 `mobile-v0.6.0` 标签。
+从 [GitHub Release](https://github.com/chenyuqing/FrontierAgent/releases/tag/mobile-v0.6.1)
+下载 `FrontierAgent-macos-0.1.1-arm64.dmg`，将 App 拖入 Applications。
+包内含安装说明、许可证和精确源码提交号。Mac 源码标签为 `macos-v0.1.1`，
+与 Android、Windows 安装包在同一 Release 分发。
 
 **DMG 未捆绑 Python 和 Codex CLI。** 需要本机运行环境；先安装 Git 和
 [uv](https://docs.astral.sh/uv/getting-started/installation/)，再执行：
 
 ```sh
-git clone --branch macos-v0.1.0 https://github.com/chenyuqing/FrontierAgent.git
+git clone --branch macos-v0.1.1 https://github.com/chenyuqing/FrontierAgent.git
 cd FrontierAgent
 uv sync --frozen
 ```
@@ -46,10 +46,16 @@ bash macapp/Scripts/dmg.sh release
 第二条测试命令额外验证真实 Python 子进程握手、ping 与正常退出，不提交模型请求。
 不要设置 `FA_LIVE=1`，除非准备调用已配置的真实模型。
 
-输出：`macapp/dist/FrontierAgent-macos-0.1.0-arm64.dmg`。
+输出：`macapp/dist/FrontierAgent-macos-0.1.1-arm64.dmg`。
 脚本会重新编译、使用与手机端一致的狗头图标、加入 LICENSE / NOTICE / SOURCE.txt，
 签名后挂载 DMG 检查架构、App 签名和 Applications 快捷方式。
 源码提交号与工作区状态记录在 SOURCE.txt；公开包应从干净提交构建。
+
+## 数学与表格显示
+
+对话使用与 iOS 共用的原生 Markdown / SwiftMath 组件；支持常见 LaTeX 分式、根式、上下标和求和。
+行内公式与文字连续排版，表格统一列宽与行高，长公式/表格/代码可横向滚动。
+公式字体与许可证随 App 打包，渲染无需联网；复制导出保留源码。完整 TeX 文档和自定义宏不支持。
 
 ## 能力与范围
 

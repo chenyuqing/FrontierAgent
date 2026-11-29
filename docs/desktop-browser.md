@@ -18,8 +18,9 @@ macOS 原生客户端通过 FA 的 Python 工具调用本机 `ego-browser`，无
 
 ## Windows 调用层
 
-**目前尚未交付 Windows 原生 FA 客户端或 EXE/MSI。** 现有共享调用层已经适配 Windows，
-可以供后续 Windows 客户端使用；这不代表整个桌面 Python 工具链已完成 Windows 移植。
+Windows 0.1.0 提供原生 WPF 客户端和 EXE 安装程序；完整研究引擎运行在 WSL2 内，
+浏览器由 Windows 主程序调用。共享 Python 调用层也保留了直接在 Windows 运行的适配，
+这不代表整个 Python 工具链已完成原生 Windows 移植。
 
 安装 ego lite Windows 版并完成首次设置后，重启调用它的终端或 FA，使新 PATH 生效。
 支持 PATH 中的 `ego-browser.exe`、`.cmd` / `.bat` 入口，或用
@@ -35,8 +36,8 @@ python -m frontier_agent.infra.ego_browser_runtime --check
 
 GitHub Actions 的 `Desktop browser transport` 在 macOS 与 Windows runner 上执行实际
 子进程测试，包括带空格、`&`、`%` 的路径、中文脚本、环境隔离、取消和超时。
-测试使用本地 fixture，不安装或登录真实 Windows ego lite，因此实际 Windows 浏览器和
-完整 Windows FA 界面仍需后续验收。没有实体 Windows 电脑也可运行这些云端检查。
+测试使用本地 fixture，不安装或登录真实 Windows ego lite，因此实际 Windows 浏览器与完整 WSL 联调仍需后续验收；
+WPF 界面已增加云端渲染检查。没有实体 Windows 电脑也可运行这些云端检查。
 
 2026-11-29：[CI 46243921072](https://github.com/chenyuqing/FrontierAgent/actions/runs/46243921072)
 在 Windows 与 macOS 上均通过 6 项调用层检查，源码提交 `343fe31`。本机 Mac 另通过
@@ -53,4 +54,4 @@ FA 真实工具读取 ego lite 页面、设置页点击「检查安装」显示�
 **Windows 路径**；Codex 和研究仓库路径则为 **WSL Linux 路径**。启动时读取当前指南，
 由 Windows 主程序调用 ego-browser。请求/结果经已有 JSONL 管道传输，不开放网络服务，
 不将模型密钥转给浏览器进程。安装及限制见 `windowsapp/README.md`。
-上文“尚未交付”的说明记录此前仅调用层完成时的阶段；新客户端的构建验证见 Windows CI。
+Windows CI 检查原生公式、三个窗口宽度、DPAPI、安装包和 JSONL 桥接；实际 Windows 设备联调仍待补。

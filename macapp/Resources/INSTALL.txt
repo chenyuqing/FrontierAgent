@@ -1,4 +1,4 @@
-FrontierAgent for macOS 0.1.0
+FrontierAgent for macOS 0.1.1
 ===========================
 
 系统：macOS 14 或更新版本，Apple Silicon（M 系列）。此包不支持 Intel Mac。
@@ -14,7 +14,7 @@ DMG 不包含 Python、Codex CLI、模型账号、密钥或用户会话。
 3. 准备 Git 和 uv。已有本项目运行环境的用户可以直接选择原仓库目录。
    新用户在终端执行（需要联网下载 Python 和依赖）：
 
-     git clone --branch macos-v0.1.0 https://github.com/chenyuqing/FrontierAgent.git
+     git clone --branch macos-v0.1.1 https://github.com/chenyuqing/FrontierAgent.git
      cd FrontierAgent
      uv sync --frozen
 
@@ -33,7 +33,7 @@ DMG 不包含 Python、Codex CLI、模型账号、密钥或用户会话。
 
 Source / license
 ----------------
-Source: https://github.com/chenyuqing/FrontierAgent/tree/macos-v0.1.0
+Source: https://github.com/chenyuqing/FrontierAgent/tree/macos-v0.1.1
 Build instructions: macapp/README.md
 Exact build revision: SOURCE.txt (also inside the app's Contents/Resources)
 License: LICENSE and NOTICE. No Python or mobile guest runtime is redistributed

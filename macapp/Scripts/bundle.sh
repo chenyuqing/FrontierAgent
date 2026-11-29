@@ -51,6 +51,9 @@ cp "${BUILD_DIR}/${EXECUTABLE_NAME}" "${APP_BUNDLE}/Contents/MacOS/"
 if [[ "${CONFIGURATION}" == "release" ]]; then
   strip -S "${APP_BUNDLE}/Contents/MacOS/${EXECUTABLE_NAME}"
 fi
+for resource in "${BUILD_DIR}"/*.bundle; do
+  [[ -d "${resource}" ]] && cp -R "${resource}" "${APP_BUNDLE}/Contents/Resources/"
+done
 cp "${PACKAGE_DIR}/Resources/Info.plist" "${APP_BUNDLE}/Contents/"
 cp "${PACKAGE_DIR}/Resources/AppIcon.icns" "${APP_BUNDLE}/Contents/Resources/"
 cp "${REPOSITORY_DIR}/LICENSE" "${REPOSITORY_DIR}/NOTICE" \

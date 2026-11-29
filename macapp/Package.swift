@@ -7,12 +7,14 @@ let package = Package(
     // NavigationSplitView's column-visibility binding available without
     // availability guards on every view.
     platforms: [.macOS(.v14)],
+    dependencies: [.package(path: "../shared/FrontierRichText")],
     targets: [
         // Everything testable lives here. An executable target cannot be
         // imported by a test target without fighting @main, so the app is a
         // thin shell over this library.
         .target(
             name: "FrontierAgentCore",
+            dependencies: [.product(name: "FrontierRichText", package: "FrontierRichText")],
             path: "Sources/FrontierAgentCore"
         ),
         // The app entry point. Assembled into a bundle by Scripts/bundle.sh —

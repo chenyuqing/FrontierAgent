@@ -1099,3 +1099,18 @@ and two widths, plus existing copy/retry/background suite 35 checks. Windows CI
 46247418041 passed 20 core checks, three WPF layout snapshots, native formula and
 DPAPI checks, plus 35 Python bridge checks. Final package checks are recorded in
 `docs/releases/mobile-v0.6.1.md` once artifacts are assembled.
+
+### 2026-11-29 · Formula rendering final review
+
+Actual iPhone simulator screenshots exposed a vertical flip in the image generated
+from the SwiftMath layer. The iOS renderer now draws directly into the correctly
+transformed graphics context. Light and dark chat screenshots show upright inline,
+display and table formulas; build 0.2.4 (6) is simulator-tested, not reinstalled on
+the user's physical iPhone. Screenshot: `docs/mobile/screenshots/ios-richtext-0.2.4.png`.
+
+A shared delimiter rule in each platform now protects only balanced code/math spans
+inside tables. Currency signs and incomplete streaming input cannot merge columns;
+numeric formulas and exact-length code delimiters remain supported. Android avoids
+newer String.repeat APIs to retain its minimum API 26 requirement. Apple parser has
+20 checks; local Windows core has 24 (two extra Windows-only cases run in CI).
+Windows CI additionally installs the EXE, renders from the installed app, and uninstalls.

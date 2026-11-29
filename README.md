@@ -6,9 +6,9 @@
 
 这是基于 [ApodexAI/FrontierAgent](https://github.com/ApodexAI/FrontierAgent) 开发的社区衍生版本，
 由 [chenyuqing](https://github.com/chenyuqing) 维护。保留上游 Python/TUI 框架，新增原生
-macOS、Android 和 iOS 客户端、Codex CLI 接入及移动端研究流程。本仓库不代表 ApodexAI 官方发行版。
+macOS、Windows、Android 和 iOS 客户端、Codex CLI 接入及移动端研究流程。本仓库不代表 ApodexAI 官方发行版。
 
-[下载 Release：Android / Mac](https://github.com/chenyuqing/FrontierAgent/releases/tag/mobile-v0.6.0) · [安卓使用与构建](androidapp/README.md) · [iOS 使用与构建](iosapp/README.md) · [Mac 安装说明](macapp/README.md) ·
+[下载 Release：Android / Mac / Windows](https://github.com/chenyuqing/FrontierAgent/releases/tag/mobile-v0.6.1) · [安卓使用与构建](androidapp/README.md) · [iOS 使用与构建](iosapp/README.md) · [Mac 安装说明](macapp/README.md) ·
 [开发日志](DEVLOG.md) · [验证记录](docs/mobile/VERIFICATION.md) ·
 [贡献指南](CONTRIBUTING.md) · [上游说明](README.upstream.md)
 
@@ -18,12 +18,13 @@ macOS、Android 和 iOS 客户端、Codex CLI 接入及移动端研究流程。�
 
 | 平台 | 当前状态 | 最低要求 | 模型调用 |
 | --- | --- | --- | --- |
-| Android | **0.6.0**，原生 Java UI；模拟器验证 | Android 8.0 / API 26，64 位 ARM64 或 x86_64 | Chat Completions / Responses；设备内官方 Codex CLI 0.172.0 |
-| iOS / iPadOS | **0.2.3 (5)**，原生 SwiftUI；已在 iPhone 真机安装 | iOS 17，ARM64 | Chat Completions、Responses；设备内 Codex CLI 0.130.0 |
-| macOS | **0.1.0 DMG**，原生 SwiftUI 客户端及 Python 桥接 | Apple Silicon，macOS 14+；另需本机 Python 3.12+ 环境 | 可配置模型；本机 Codex CLI |
+| Android | **0.6.1**，原生 Java UI；模拟器验证 | Android 8.0 / API 26，64 位 ARM64 或 x86_64 | Chat Completions / Responses；设备内官方 Codex CLI 0.172.0 |
+| iOS / iPadOS | **0.2.4 (6)**，原生 SwiftUI；本版模拟器验证，旧版已在 iPhone 真机安装 | iOS 17，ARM64 | Chat Completions、Responses；设备内 Codex CLI 0.130.0 |
+| macOS | **0.1.1 DMG**，原生 SwiftUI 客户端及 Python 桥接 | Apple Silicon，macOS 14+；另需本机 Python 3.12+ 环境 | 可配置模型；本机 Codex CLI |
+| Windows | **0.1.0 预览版**，原生 WPF；安装程序 / 便携 ZIP | Windows 10/11 x64、WSL2；另需 WSL 内 FA Python 环境 | 可配置模型；WSL 内 Codex CLI |
 | 桌面终端 | 上游 TUI + 本分支扩展 | Python 3.12+；macOS / Linux | 可配置模型；独立 `run-codex.sh` 入口 |
 
-Git 保存源码、构建脚本与验证摘要，Android APK 和 Mac DMG 通过 Releases 下载。
+Git 保存源码、构建脚本与验证摘要，Android APK、Mac DMG 和 Windows 安装程序通过 Releases 下载。
 安装包、签名密钥及用户配置不提交到 Git。Mac DMG 未捆绑 Python，使用前需按安装说明配置
 本机环境；当前仅 ad-hoc 签名，未经过 Apple 公证。iOS 尚未发布通用 IPA、App Store / TestFlight 版本。
 
@@ -39,7 +40,7 @@ Git 保存源码、构建脚本与验证摘要，Android APK 和 Mac DMG 通过 
 
 两端主要操作已对齐，系统后台能力仍有区别：
 
-| 功能 | Android 0.6.0 | iOS 0.2.3 |
+| 功能 | Android 0.6.1 | iOS 0.2.4 |
 | --- | --- | --- |
 | 深度研究、证据、报告、继续深化 | 支持 | 支持 |
 | 失败后恢复 | 切换模型后点“重试上次请求”，保留原问题与研究进度 | 同左 |
@@ -47,6 +48,7 @@ Git 保存源码、构建脚本与验证摘要，Android APK 和 Mac DMG 通过 
 | 服务商模型列表 | 只手动获取，也可直接填写；打开和切换不请求 | 同左 |
 | 对话生图 | 独立 Images Generations；自动检查配置，图片预览/导出/分享 | 同左 |
 | 极高推理 | Chat Completions / Responses / CLI 传递 `xhigh` | 同左 |
+| 数学与表格 | 原生 LaTeX 公式、对齐表格、横向滚动；保留原文 | 同左 |
 | 复制消息 | 发送内容、回复均有“复制”，保留完整原文 | 同左 |
 | 退到桌面 | 前台服务继续运行，显示任务通知 | iOS 26+ 申请持续执行；获准后可继续，旧系统只有短时保护 |
 | 自适应界面 | 手机 / 平板 / 横屏；模拟器验证 | iPhone / iPad 布局；iPad 验证待补 |
@@ -103,8 +105,9 @@ FRONTIER_AGENT_CODEX_MODEL=your-model-id ./run-codex.sh
 
 Codex 入口要求本机官方 CLI 已配置；应显式选择自己可用的模型。桌面资料检索优先使用 ego-browser，
 配置和限制见 [桌面文档](apodex/README.md)。其他上游安装方式见 [文档索引](docs/README.md)。
-Mac Settings 提供 ego-browser 偏好、手动检测与路径设置；Windows 共享调用层已适配，
-但尚无 Windows 原生安装包。具体范围见 [桌面浏览器接入](docs/desktop-browser.md)。
+Mac 和 Windows 设置提供 ego-browser 偏好、手动检测与路径设置。Windows 使用原生 WPF 界面，
+通过 WSL2 运行完整 FA 研究引擎；安装步骤见 [Windows 说明](windowsapp/README.md)，
+浏览器范围见 [桌面浏览器接入](docs/desktop-browser.md)。
 
 ## 项目结构
 
@@ -112,6 +115,8 @@ Mac Settings 提供 ego-browser 偏好、手动检测与路径设置；Windows �
 androidapp/         原生安卓 App、研究引擎、CLI 适配、构建及测试
 iosapp/             原生 SwiftUI App、研究引擎、内嵌 CLI 运行时桥接
 macapp/             原生 macOS 客户端
+windowsapp/         原生 Windows 客户端、WSL 桥接与安装程序
+shared/            iOS / macOS 共用的原生 Markdown / 数学渲染
 apodex/             桌面 TUI、配置与原生客户端桥接
 frontier_agent/     上游框架及本分支模型适配
 workflows/          ReAct / Agent Team 工作流
@@ -127,6 +132,7 @@ CHANGELOG.md       保留的上游发布记录
 - iOS：146 项核心、82 项 CLI/转发、27 项设置检查；iPhone 真机通过重试、发送/回复复制与短时后台测试，并完成 Release 安装。
 - macOS：100 项核心和 3 项真实子进程检查通过；DMG 验证与范围见 [Mac 说明](macapp/README.md)。
 - 大部分移动模型测试使用固定响应，不消耗真实模型额度；历史真实 CLI 测试和具体边界见 [验证记录](docs/mobile/VERIFICATION.md)。
+- 数学排版：Apple 共用解析器 20 项检查；Android 和 Mac 原生截图、iPhone 模拟器聊天截图；Windows 三种窗口宽度在云端验证。完整验证见 [本次发布说明](docs/releases/mobile-v0.6.1.md)。
 - 后续计划：iPad/真机安卓适配验证、发布签名与分发流程、更多文件格式。
 
 ## 开源与致谢

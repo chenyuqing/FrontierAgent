@@ -29,6 +29,12 @@ Check(RichText.Parse("$$unfinished")[0].Kind == "text", "incomplete formula pres
 var inline = RichText.Inline(@"inline $x^2$ and \(\alpha\) and `$code$` and \$20");
 Check(inline.Count(x => x.Kind == "math") == 2 && inline.Any(x => x.Kind == "code" && x.Text == "$code$"), "inline math and code");
 Check(RichText.Inline("$20 and $30").All(x => x.Kind != "math"), "currency");
+Check(RichText.Cells("| Price | $20 | $30 |").Length == 3, "currency must not merge columns");
+Check(RichText.Cells("| `unclosed | $unfinished | end |").Length == 3, "unclosed spans must not merge columns");
+Check(RichText.Inline("$2$").Single().Kind == "math", "numeric math");
+Check(RichText.Inline("$20-$30").All(x => x.Kind != "math"), "currency range");
+Check(RichText.Inline(@"\(\frac{a}").Single().Text == @"\(\frac{a}", "partial math keeps backslashes");
+Check(RichText.Inline("``x`y``").Single().Text == "x`y", "exact inline code delimiter");
 var start = BridgeProcess.WslStart("Ubuntu weird & name", "print('bootstrap')");
 Check(start.ArgumentList[1] == "Ubuntu weird & name" && !start.Arguments.Contains("fixture-key"), "launch arguments structured, no key");
 Environment.SetEnvironmentVariable("OPENAI_API_KEY", "fixture-key");

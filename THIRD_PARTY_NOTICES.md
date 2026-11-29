@@ -20,7 +20,7 @@ C 桥接源码均在 `iosapp/Runtime` / `iosapp/Scripts` 中。
 ## 源码与二进制分发
 
 公开仓库包含 FA 源码和构建材料；Android APK 通过 GitHub Releases 分发，包含 Codex 的 LICENSE、NOTICE 与固定来源记录。
-macOS DMG 分发原生客户端，包含本项目 LICENSE / NOTICE 与源码提交号；不捆绑 Python、Codex 或移动端 guest 运行时，SwiftUI / AppKit 由 macOS 提供。Mac 源码标签为 `macos-v0.1.0`。
+macOS DMG 分发原生客户端，包含本项目 LICENSE / NOTICE 与源码提交号；不捆绑 Python、Codex 或移动端 guest 运行时，SwiftUI / AppKit 由 macOS 提供。Mac 本版源码标签为 `macos-v0.1.1`。
 iOS 目前只发布源码，不公开个人开发签名 IPA、预编译内核或 guest 文件系统。
 准备脚本从固定的官方或上游地址下载组件并校验哈希。运行脚本不会改变这些组件的许可。
 
@@ -30,3 +30,24 @@ iOS 目前只发布源码，不公开个人开发签名 IPA、预编译内核或
 
 参考设计：[OpenMinis/MinisSkills/codex-on-ish](https://github.com/OpenMinis/MinisSkills/tree/main/codex-on-ish)。
 FA 使用原生 UI 和网络转发；没有引入该示例中的版本伪装、合成证书、模型列表补丁或 OAuth 轮询脚本。
+
+
+## Native rich text renderers
+
+- Apple: SwiftMath 1.7.3, commit `fa8244ed032f4a1ade4cb0571bf87d2f1a9fd2d7`,
+  https://github.com/mgriebling/SwiftMath — MIT; math fonts retain their GUST/OFL
+  licenses. Copies ship in `FrontierRichText` resources.
+- Android: unmodified `ru.noties:jlatexmath-android:0.2.0`,
+  https://github.com/noties/jlatexmath-android/tree/v0.2.0 — GPL-2.0-or-later with
+  the upstream independent-module linking exception. LICENSE and COPYING ship
+  in APK assets; font licenses are included in the upstream assets. Corresponding
+  source: https://repo.maven.apache.org/maven2/ru/noties/jlatexmath-android/0.2.0/jlatexmath-android-0.2.0-sources.jar
+  The standalone build verifies the AAR SHA256 in `androidapp/prepare-richtext.py`.
+  Releases also provide the unmodified `v0.2.0` upstream source archive, including
+  the library and Gradle build files: `jlatexmath-android-0.2.0-source.tar.gz`,
+  SHA256 `e887fab3366e5f5c5edc070011153ffcf4fa714b68c737c9f81f2dd7cc3e825d`.
+- Windows: WPF-Math / XamlMath.Shared 2.1.0, commit
+  `d6f576345998777dcf7ad112da1add9bd7ad9674`,
+  https://github.com/ForNeVeR/xaml-math — MIT and OFL-1.1. License and font notices
+  ship in `windowsapp/Notices`. The self-contained distribution also includes
+  the Microsoft .NET runtime and its original license notices.
