@@ -21,6 +21,20 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 _YAML_PATH = _REPO_ROOT / "config.yaml"
 _ENV_PATH = _REPO_ROOT / ".env"
 
+#: User-Agent for outbound calls to user-configured gateways. Cloudflare's
+#: managed rules answer 403 ``error code: 1010`` to library defaults
+#: (``Python-urllib/3.x``; httpx's is accepted today but need not stay that
+#: way), so every such call carries a real UA. ``FRONTIER_AGENT_LLM_USER_AGENT``
+#: overrides it — the same variable the LLM client honours — which is the knob
+#: to reach for when a gateway starts rejecting an agent.
+GATEWAY_USER_AGENT_ENV = "FRONTIER_AGENT_LLM_USER_AGENT"
+DEFAULT_GATEWAY_USER_AGENT = "frontier-agent/1.0"
+
+
+def gateway_user_agent() -> str:
+    """The User-Agent outbound calls should send (env override, else default)."""
+    return os.environ.get(GATEWAY_USER_AGENT_ENV, "").strip() or DEFAULT_GATEWAY_USER_AGENT
+
 
 def _load_env_file() -> None:
     """Load ``.env`` into ``os.environ`` for direct environment readers."""

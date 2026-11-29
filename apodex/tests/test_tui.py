@@ -561,6 +561,32 @@ async def test_duplicate_terminal_paste_event_inserts_text_once(
         assert calls == 1
 
 
+async def test_terminal_paste_dispatch_inserts_text_once(
+    monkeypatch,
+) -> None:
+    """A Paste event posted through real dispatch must not double-insert.
+
+    Textual walks the MRO when dispatching events; without prevent_default in
+    PromptInput._on_paste, Input's own paste handler inserts the text again.
+    """
+    from apodex.clipboard import ClipboardPaste
+
+    monkeypatch.setattr(
+        "apodex.clipboard.paste_from_clipboard",
+        lambda _manager, *, pasted_text=None: ClipboardPaste(
+            "text", text=pasted_text or "",
+        ),
+    )
+    session = _FakeSession()
+    session.attachments = type("Attachments", (), {"list": lambda _self: []})()
+    app = FrontierAgentApp(session)
+    async with app.run_test():
+        prompt = app.query_one("#prompt", Input)
+        prompt.post_message(events.Paste("hello world"))
+
+        await _wait_until(lambda: prompt.value == "hello world")
+
+
 async def test_duplicate_clipboard_routes_commit_text_once() -> None:
     session = _FakeSession()
     app = FrontierAgentApp(session)

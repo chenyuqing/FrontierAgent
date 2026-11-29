@@ -14,7 +14,10 @@
 #   OCR port: a synchronous API (POST {base}/ocr, body = PDF bytes + an Authorization
 #   header → JSON:
 #     text / text_with_img_link / layout_json); health check GET {base}/health/ready;
-#     base url comes from env READDOC_OCR_URL. Unconfigured, the page is only marked "routed to OCR (reason) + text-layer fallback".
+#     base url comes from env READDOC_OCR_URL. Unconfigured (or failing), the page is
+#     read by rendering it and asking the vision model (READDOC_VISION_URL) — a
+#     deployment with vision but no OCR port still reads scans. Only when neither is
+#     configured is the page marked "routed to OCR (reason) + text-layer fallback".
 import json as _pjson
 import os as _pos
 import re as _pre
@@ -267,7 +270,9 @@ def _ocr_page(path, page_no, outdir):
     import urllib.request
     src = _one_page_pdf(path, page_no, outdir) or path
     data = open(src, "rb").read()
-    headers = {"Content-Type": "application/pdf"}
+    # Same header reason as the vision call: a Cloudflare-fronted OCR port
+    # answers 403 (error code: 1010) to urllib's default User-Agent.
+    headers = {"Content-Type": "application/pdf", "User-Agent": _user_agent()}
     key = _pos.environ.get("READDOC_OCR_KEY", "")
     if key:
         headers["Authorization"] = key
@@ -301,17 +306,31 @@ def _ocr_page(path, page_no, outdir):
         _trace({"stage": "figure-detect", "page": page_no, "has_img": True,
                 "real_figure": has_real, "vision_url": bool(_pos.environ.get("READDOC_VISION_URL"))})
     if has_real:
-        imgs = _pdf_to_images(path, [page_no])
-        if imgs:
-            try:
-                vt = _vision_read(open(imgs[0][1], "rb").read(), "image/png",
-                                  question=_VISION_FIGURE_PROMPT)
-            except Exception:
-                vt = None
-            if vt and "NO_FIGURE" not in vt:
-                marked = _pre.sub(r'<img[^>]*>', "`[figure — read via vision ↓]`", md)
-                return marked + "\n\n`[figures on this page, read via vision]`\n\n" + vt
+        vt = _vision_page(path, page_no, question=_VISION_FIGURE_PROMPT)
+        if vt and "NO_FIGURE" not in vt:
+            marked = _pre.sub(r'<img[^>]*>', "`[figure — read via vision ↓]`", md)
+            return marked + "\n\n`[figures on this page, read via vision]`\n\n" + vt
     return md
+
+
+def _vision_page(path, page_no, question=None):
+    """Render one page and read it with the vision model.
+
+    ``None`` when vision is unconfigured, rendering failed, or the call failed —
+    the caller keeps its own fallback. This is also the scanned-page path when
+    no OCR port is available: a deployment with vision but no OCR still reads
+    scans (and their figures) instead of reporting them unread.
+    """
+    if not _pos.environ.get("READDOC_VISION_URL"):
+        return None
+    imgs = _pdf_to_images(path, [page_no])
+    if not imgs:
+        return None
+    try:
+        return _vision_read(open(imgs[0][1], "rb").read(), "image/png",
+                            question=question or _VISION_PROMPT)
+    except Exception:
+        return None
 
 
 def _ocr_has_real_figure(md):
@@ -563,14 +582,24 @@ def _deep_page(path, p, pagew, pageh, outdir):
     d = _pdf_route_decide(path, p, pagew, pageh)
     text = d["text"]
     if d["route"] == "ocr":
+        ocr_error = ""
+        md = None
         try:
             md = _ocr_page(path, p, outdir)
         except Exception as e:
-            return ((text or "(no extractable text)")
-                    + f"\n\n`[OCR failed: {type(e).__name__}; text-layer fallback]`",
-                    " | OCR failed", False)
+            ocr_error = type(e).__name__
         if md is not None:
             return (md, " | OCR", False)
+        # No OCR port (or it just failed): read the rendered page with the
+        # vision model. Without this, a scanned page is unreadable on a
+        # deployment that has vision but no OCR service.
+        vt = _vision_page(path, p)
+        if vt:
+            return (vt, " | vision (OCR failed)" if ocr_error else " | vision (no OCR port)", False)
+        if ocr_error:
+            return ((text or "(no extractable text)")
+                    + f"\n\n`[OCR failed: {ocr_error}; text-layer fallback]`",
+                    " | OCR failed", False)
         note = (f"`[routed to OCR — {d['reason']}; OCR endpoint not configured "
                 f"(set READDOC_OCR_URL). Showing text-layer fallback below.]`")
         return (note + ("\n\n" + text if text.strip() else ""), " | →OCR", False)
@@ -580,17 +609,10 @@ def _deep_page(path, p, pagew, pageh, outdir):
     # reading). With no figure present the prompt returns NO_FIGURE and only the text layer remains.
     # The body text stays the high-quality pdftotext output; vision only adds figures and never re-transcribes the text.
     body = _text_body(path, p, pagew, text)
-    if _pos.environ.get("READDOC_VISION_URL"):
-        imgs = _pdf_to_images(path, [p])
-        if imgs:
-            try:
-                vt = _vision_read(open(imgs[0][1], "rb").read(), "image/png",
-                                  question=_VISION_FIGURE_PROMPT)
-            except Exception:
-                vt = None
-            if vt and "NO_FIGURE" not in vt:
-                return (body + "\n\n`[figure on this page, read via vision]`\n\n" + vt,
-                        " | vision", False)
+    vt = _vision_page(path, p, question=_VISION_FIGURE_PROMPT)
+    if vt and "NO_FIGURE" not in vt:
+        return (body + "\n\n`[figure on this page, read via vision]`\n\n" + vt,
+                " | vision", False)
     return (body, "", True)
 
 

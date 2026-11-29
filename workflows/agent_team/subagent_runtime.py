@@ -727,6 +727,7 @@ class SwarmToolResultPostProcessor(ToolResultPostProcessor):
         "collect_reports",
         "web_fetch",
         "web_search",
+        "ego_browser",
         "scholar_search",
         # Paginates itself: the trailing "PARTIAL READ … read_file again with
         # offset=N" line IS how the caller continues, so head-capping it replaces

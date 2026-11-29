@@ -1,430 +1,132 @@
-<div align="center">
-  <picture>
-    <img src="./assets/apodex_logo.jpeg" width="30%" alt="Apodex">
-  </picture>
-</div>
-<hr>
-<br>
+<p align="center"><img src="iosapp/App/Assets.xcassets/AppIcon.appiconset/AppIcon.png" width="112" alt="FA dog icon"></p>
 
-<div align="center">
-  <a href="https://www.apodex.ai"><img alt="Online Service" src="https://img.shields.io/badge/🤖%20Online_Service-Apodex_1.1-1783ff"/></a>
-  <a href="https://www.apodex.com/"><img alt="Homepage" src="https://img.shields.io/badge/Homepage-Apodex_AI-white"/></a>
-  <a href="https://platform.apodex.ai"><img alt="Try Apodex API" src="https://img.shields.io/badge/Try_Apodex_1.1-API_Platform-1783ff"/></a>
-  <br>
-  <a href="https://huggingface.co/collections/apodex"><img alt="Hugging Face" src="https://img.shields.io/badge/🤗%20Hugging_Face-Apodex_AI-ffc107"/></a>
-  <a href="https://discord.gg/TDJA59TCng"><img alt="Discord" src="https://img.shields.io/badge/Discord-Apodex_AI-5865F2"/></a>
-  <a href="https://x.com/Apodex_AI"><img alt="X" src="https://img.shields.io/badge/X-@Apodex__AI-000000?logo=x&logoColor=white"/></a>
-  <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/License-Apache_2.0-blue"/></a>
-</div>
-<br>
-<p align="center">
-  <a href="https://trendshift.io/repositories/182526?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-182526" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/182526/daily?language=Python" alt="ApodexAI%2FFrontierAgent | Trendshift" width="250" height="55"/></a>
-</p>
-<p align="center">
-  <b><a href="https://www.apodex.com/blog/apodex-1.1-scaling-agentic-intelligence-for-complex-work">Tech Blog</a></b> ·
-  <b><a href="https://arxiv.org/abs/2608.23283">Tech Report</a></b>
-</p>
+# FrontierAgent · FA
 
-# FrontierAgent
+**在电脑和手机上完成可追溯的研究：规划问题、检索资料、摘录证据、复核并导出报告。**
 
-FrontierAgent is an open-source agent runtime, terminal product, and evaluation
-suite for long-horizon research and file-based work. The `frontier-agent` TUI
-ships two native workflows:
+这是基于 [ApodexAI/FrontierAgent](https://github.com/ApodexAI/FrontierAgent) 开发的社区衍生版本，
+由 [chenyuqing](https://github.com/chenyuqing) 维护。保留上游 Python/TUI 框架，新增原生
+macOS、Android 和 iOS 客户端、Codex CLI 接入及移动端研究流程。本仓库不代表 ApodexAI 官方发行版。
 
-- **ReAct** — one stateful agent researches, reads files, writes deliverables,
-  runs commands, and iterates in a task-scoped sandbox.
-- **Agent Team** — a coordinator maintains a task board, delegates independent
-  work to parallel sub-agents, collects their reports, and synthesizes the result.
+[安卓使用与构建](androidapp/README.md) · [iOS 使用与构建](iosapp/README.md) ·
+[开发日志](DEVLOG.md) · [验证记录](docs/mobile/VERIFICATION.md) ·
+[贡献指南](CONTRIBUTING.md) · [上游说明](README.upstream.md)
 
-The same workflow engine powers the benchmark runner used to evaluate Apodex
-models. The framework, tools, workflows, and evaluation layer remain separate,
-so each can be reused independently.
+## 当前版本
 
-> [!IMPORTANT]
-> ### 🚀 Try FrontierAgent on the Apodex API — free for the next two weeks!
->
-> **No model hosting required.** Get an API key, connect to the OpenAI-compatible
-> Apodex-1.1 endpoint, and start running FrontierAgent in minutes.
->
-> **[→ Start building for free at platform.apodex.ai](https://platform.apodex.ai/)**
->
-> ⏳ This is a limited-time offer—come try it and let us know what you build!
+截至 **2026-11-29**，移动端可以独立运行，电脑可以关机；模型服务仍需联网，并由使用者配置接口与密钥。
 
-New here? Use the **[documentation index](docs/README.md)** to find the right
-installation, SGLang, workflow, evaluation, or developer guide.
+| 平台 | 当前状态 | 最低要求 | 模型调用 |
+| --- | --- | --- | --- |
+| Android | **0.5.0**，原生 Java UI；模拟器验证 | Android 8.0 / API 26，64 位 ARM64 或 x86_64 | Chat Completions；设备内官方 Codex CLI 0.172.0 |
+| iOS / iPadOS | **0.2.2 (4)**，原生 SwiftUI；已在 iPhone 真机安装 | iOS 17，ARM64 | Chat Completions、Responses；设备内 Codex CLI 0.130.0 |
+| macOS | 原生 SwiftUI 客户端及 Python 桥接 | macOS 14+；Python 3.12+ | 可配置模型；本机 Codex CLI |
+| 桌面终端 | 上游 TUI + 本分支扩展 | Python 3.12+；macOS / Linux | 可配置模型；独立 `run-codex.sh` 入口 |
 
-<p align="center">
-  <img src="./assets/apodex1.1_bench.png" alt="Apodex-1.1 benchmark results across professional work, finance, scientific research, and general reasoning tasks" width="900"/>
-</p>
+这里只发布源码、构建脚本与验证摘要。APK/IPA、Apple 签名、Android 签名密钥及用户配置不在 Git 中。
+尚未发布 App Store / TestFlight 版本。构建自己的安装包请使用各端指南。
 
-## Highlights
+## 手机端能做什么
 
-- **Native Agent Team workflow.** The coordinator decomposes the request,
-  dispatches bounded parallel assignments, receives structured reports, and can
-  use an optional fast reporter for final evidence review.
-- **Task Board.** Agent Team's `add_task` and `update_task` events appear live in
-  the TUI sidebar with pending, active, completed, blocked, and cancelled state.
-- **Sandboxed file work.** Shell and file tools share one task-scoped filesystem:
-  `/inputs` is read-only, `/workspace` is working state, and `/outputs` contains
-  persistent deliverables. Authorization and sandbox failures are fail-closed.
-- **Asynchronous intervention.** Type while an agent is running to queue a new
-  instruction. It is injected at the next safe turn boundary without discarding
-  the active run. In Agent Team mode it steers the coordinator; already-running
-  sub-agents are allowed to finish.
-- **Transparent deliverables.** On macOS/Docker, `/outputs` maps to
-  `.apodex/runs/<session-id>/outputs` on the host. The same run directory also
-  contains its checkpoint, trace, engine log, and trajectories.
-- **Approval, trace, and recovery.** Mutating operations show a diff and require
-  approval unless `--yes` is enabled. Sessions are checkpointed, every action is
-  traced locally, `/revert` restores session changes, and `--resume` continues a
-  saved run.
-- **Evaluation included.** The subprocess runner supports research and
-  file-grounded benchmarks, deterministic artifact collection, concurrency,
-  progress inspection, and rerunning individual failures.
+- **三种模式**：普通对话、联网问答、深度研究。
+- **有状态研究**：拆分问题 → 搜索/阅读原文 → 保存摘录和证据 → 检查缺口 → 生成带引用报告。
+  普通文字总结不能直接冒充研究完成；证据不足会明确说明局限。
+- **资料研究**：导入 UTF-8 文本、Markdown、CSV、JSON；支持文件检索、长文分段阅读、继续深化和报告版本。
+- **可回查输出**：阅读 Markdown 报告、打开引用、查看保存的证据；从文件/资料页导出或分享。
+- **设备内 CLI**：Codex 负责调用模型，FA 执行研究工具。手机不依赖电脑或外部终端 App。
+- **本机保存**：会话和文件保存在设备；Android 用 Keystore、iOS 用 Keychain 保存模型密钥。
 
-<p align="center">
-  <img src="./assets/agent_team.png" alt="Conceptual Agent Team workflow: a main agent assigns work to expert sub-agents, collects asynchronous reports, requests verification when needed, and synthesizes the final report" width="900"/>
-</p>
+两端尚未完全对齐：
 
-<p align="center"><em>Conceptual Agent Team workflow, from task delegation and asynchronous report collection to verification and final synthesis.</em></p>
+| 功能 | Android 0.5.0 | iOS 0.2.2 |
+| --- | --- | --- |
+| 深度研究、证据、报告、继续深化 | 支持 | 支持 |
+| 失败后恢复 | 原会话发送“继续” | **切换模型后直接点“重试上次请求”**，保留原问题与研究进度 |
+| 多模型组与首页切换 | 单连接配置 | 对话 / 生图各自多个模型组；首页仅显示保存选定的模型 |
+| 获取服务商模型列表 | 手填模型 | **仅点击“获取模型列表”时请求**，无自动获取 |
+| 对话中调用独立生图模型 | 未实现 | 支持 Images Generations；自动检查是否配置 |
+| 极高推理强度 | CLI 模式支持 `xhigh` | 三种模型调用方式均传递 `xhigh` |
+| 自适应界面 | 手机 / 平板 / 横屏；多组模拟器检查通过 | iPhone / iPad 布局；真机 iPhone 已测，iPad 验证待补 |
 
-## How it fits together
+手机端是原生单代理实现；桌面多代理、任意 shell/Python 执行、PDF/Office 处理和 ego-browser 尚未移植到手机。
+模型兼容性、工具调用质量和推理档位取决于服务商；联网搜索也受网站可用性影响。
 
-```mermaid
-flowchart LR
-    U["User / benchmark task"] --> TUI["TUI or subprocess runner"]
-    TUI --> R["Stateful ReAct"]
-    TUI --> C["Agent Team coordinator"]
-    C --> B["Task board"]
-    B --> S1["Sub-agent 1"]
-    B --> S2["Sub-agent 2"]
-    B --> SN["Sub-agent N"]
-    R --> FS["Task sandbox"]
-    S1 --> FS
-    S2 --> FS
-    SN --> FS
-    FS --> I["/inputs (read-only)"]
-    FS --> W["/workspace (working files)"]
-    FS --> O["/outputs (deliverables)"]
-    S1 --> C
-    S2 --> C
-    SN --> C
-    C --> A["Final answer / report"]
-    R --> A
+## 界面
+
+Android 0.5.0：手机与平板尺寸的模拟器界面，使用合成演示内容。
+
+![Android phone and tablet](docs/mobile/screenshots/android-0.5.0.png)
+
+iOS 0.2.2：iPhone 真机测试中，模型 A 失败后切到 B，输入框上方保留重试入口。
+
+<img src="docs/mobile/screenshots/ios-retry-0.2.2.png" width="300" alt="iPhone retry button using selected model">
+
+## 开始开发
+
+```sh
+git clone https://github.com/chenyuqing/FrontierAgent.git
+cd FrontierAgent
 ```
 
-The repository boundaries are intentional:
+**Android**：JDK 17、Android SDK 35 / Build Tools 35.0.0、Python 3.11+。
+
+```sh
+python3 androidapp/prepare-codex.py
+python3 androidapp/build-apk.py --sdk "$ANDROID_HOME" --jdk "$JAVA_HOME" --abi arm64-v8a
+```
+
+省略 `--abi` 生成 ARM64 + x86_64 通用包。脚本生成本机开发签名，仅适合开发测试；正式发行需自己的签名流程。
+官方 CLI 的版本与下载哈希固定在源码中，构建时下载，二进制不提交到 Git。
+
+**iOS**：Apple Silicon Mac、完整 Xcode / iOS SDK；真机安装需要 Apple 开发签名。
+
+```sh
+python3 iosapp/Scripts/prepare_codex.py --platform all
+bash iosapp/Scripts/check.sh
+bash iosapp/Scripts/build.sh simulator
+# 真机：使用自己的团队与设备 ID
+FA_DEVELOPMENT_TEAM=YOUR_TEAM_ID FA_DEVICE_ID=YOUR_DEVICE_ID bash iosapp/Scripts/build.sh install
+```
+
+**桌面**：普通启动沿用 `run.sh`；Codex 使用独立入口，不修改 `.env` 中的默认连接。
+
+```sh
+./run.sh
+FRONTIER_AGENT_CODEX_MODEL=your-model-id ./run-codex.sh
+```
+
+Codex 入口要求本机官方 CLI 已配置；应显式选择自己可用的模型。桌面资料检索优先使用 ego-browser，
+配置和限制见 [桌面文档](apodex/README.md)。其他上游安装方式见 [文档索引](docs/README.md)。
+
+## 项目结构
 
 ```text
-frontier_agent/  generic loop, scheduling, registries, AgentBus, observers
-plugins/tools/   web, shell, file, sandbox, and team tool implementations
-workflows/       ReAct and Agent Team pipelines, profiles, prompts, observers
-apodex/          terminal CLI/TUI, approvals, sessions, traces, and Docker path
-benchmarks/      public harness plus bundled FrontierSearchBench/FrontierChallenge
+androidapp/         原生安卓 App、研究引擎、CLI 适配、构建及测试
+iosapp/             原生 SwiftUI App、研究引擎、内嵌 CLI 运行时桥接
+macapp/             原生 macOS 客户端
+apodex/             桌面 TUI、配置与原生客户端桥接
+frontier_agent/     上游框架及本分支模型适配
+workflows/          ReAct / Agent Team 工作流
+plugins/           桌面工具，包括 ego-browser 接入
+docs/mobile/       移动端验证、开发状态与演示截图
+DEVLOG.md          本分支开发过程与已知限制
+CHANGELOG.md       保留的上游发布记录
 ```
 
-More detail: [framework architecture](docs/framework.md),
-[Agent Team](workflows/agent_team/README.md), and
-[Stateful ReAct](workflows/stateful_react_agent/README.md). See
-[run artifacts and timestamps](docs/run-artifacts.md) for the on-disk layout.
-
-## Quick start
-
-Requirements: Git, Python 3.12, [uv](https://docs.astral.sh/uv/), and an
-OpenAI-compatible model endpoint. Docker is optional.
-
-```bash
-git clone https://github.com/ApodexAI/FrontierAgent.git
-cd FrontierAgent
-
-uv sync --python 3.12 --extra dev
-cp .env.example .env
-```
-
-Add your endpoint to `.env`:
-
-```dotenv
-OPENAI_API_KEY=your-key
-OPENAI_BASE_URL=https://your-openai-compatible-endpoint/v1
-OPENAI_MODEL=your-model-name
-
-# Optional web research tools
-WEB_SEARCH_PROVIDER=serper
-SERPER_API_KEY=
-SERPER_BASE_URL=https://google.serper.dev
-JINA_API_KEY=
-```
-
-Support any Serper.dev-compatible endpoint (like litescrape.com, serpbase.dev,
-and others) by setting `SERPER_BASE_URL` and a provider-issued `SERPER_API_KEY`.
-
-Set `WEB_SEARCH_PROVIDER=parallel` to use the free, keyless
-[Parallel Search MCP](https://docs.parallel.ai/integrations/mcp/search-mcp) for
-`web_search`. Serper remains the default, so existing keys and missing-key
-errors keep their current behavior. Parallel MCP does not support the tool's
-custom region, language, or time filters, or counts above 10 per query; choose
-Serper when those are needed.
-`web_fetch` continues to use its existing fetch provider.
-
-Start the TUI:
-
-```bash
-# Stateful single-agent workflow
-uv run frontier-agent --mode react --cwd /path/to/project
-
-# Coordinator plus parallel sub-agents
-uv run frontier-agent --mode agent_team --cwd /path/to/project
-```
-
-`uv sync` above installs the lightweight terminal runtime. Scientific and
-document packages are intentionally optional in native mode; the agent installs
-only what a task actually needs into `<project>/.apodex/runtime/native`. The
-`apodex` command is retained as a compatibility alias.
-
-### Install once, launch from any project
-
-To run `frontier-agent` like any other command-line tool, install it from this
-repository with `uv` and keep the endpoint in one user file:
-
-```bash
-uv tool install --python 3.12 git+https://github.com/ApodexAI/FrontierAgent.git
-
-# Put OPENAI_API_KEY, OPENAI_BASE_URL and OPENAI_MODEL into
-# ${XDG_CONFIG_HOME:-$HOME/.config}/apodex/env and chmod 600 it.
-
-cd /path/to/project
-frontier-agent
-```
-
-Exported variables and a project `.env` still take precedence over the user
-file. On macOS with Docker running, the container image has to be built once
-from a clone. [Install once and launch from any project](docs/install/global-install.md)
-covers the PATH setup, the precedence rules, the Docker step, and updating.
-
-Prefer a script that does all of the above? `./scripts/run-macos.sh` and
-`./scripts/run-linux.sh` set up a hosted-endpoint install, and
-`./scripts/run-linux-gpu.sh --install-system-deps --setup-only` prepares a native,
-isolated SGLang environment on a Linux NVIDIA GPU. The step-by-step equivalent is
-the [endpoint quickstart](docs/install/tui-endpoint-quickstart.md)
-([中文教程](docs/install/tui-endpoint-quickstart.zh-CN.md)), which requires neither
-model self-hosting nor Docker.
-
-Local SGLang serving is pinned to reviewed NVIDIA driver / CUDA / SGLang tracks,
-and a mismatch surfaces late as opaque CUDA or Triton kernel errors during model
-load. Confirm your `nvidia-smi` driver against the
-[GPU compatibility matrix](docs/install/gpu-compatibility.md) before choosing an
-image tag or native pin. The GPU helper selects a reviewed userspace track from
-the host driver, but never installs or replaces the driver itself.
-
-### Deployment model
-
-The operating system, FrontierAgent runtime, and model runtime are independent
-choices. “NVIDIA” describes the local model service, not how the agent itself
-runs. Unsure which applies to your machine or GPU provider? Start with the
-**[installation chooser](docs/install/README.md)**.
-
-| Environment | FrontierAgent runtime | Model endpoint | Start here |
-|---|---|---|---|
-| macOS | native or Docker Desktop | hosted or another OpenAI-compatible endpoint | [macOS](docs/install/macos.md) |
-| Linux host/VM | native (default), bubblewrap, or Docker | hosted, native SGLang, or Docker SGLang | [Linux](docs/install/linux.md) |
-| managed Linux GPU container | native inside the provider container | custom GPU image or native SGLang | [GPU platforms](docs/install/gpu-platforms.md) |
-| Windows | WSL2, treated as Linux | hosted or a WSL2-reachable endpoint | [Linux/WSL2](docs/install/linux.md#windows-and-wsl2) |
-
-Chinese-speaking macOS users can use the
-[macOS 中文安装与一键启动指南](docs/install/macos.zh-CN.md).
-
-## Containers and local models
-
-Pre-built `linux/amd64` and `linux/arm64` images are published to the GitHub
-Container Registry, so no local Python environment is needed. That package is
-private, so `docker login ghcr.io` (with an account authorized for it) is
-required — otherwise build the checkout:
-
-```bash
-cp .env.example .env
-docker compose -f compose.yaml -f compose.dev.yaml build
-docker compose -f compose.yaml -f compose.dev.yaml run --rm agent
-```
-
-- [Run FrontierAgent in Docker](docs/install/docker.md) — Compose, image
-  pinning, direct `docker run`, and EC2/ECS deployment.
-- [Docker SGLang on a Linux NVIDIA host](docs/install/linux-nvidia.md) — two
-  containers on one network; SGLang owns the GPU.
-- [Native SGLang without nested Docker](docs/install/linux-nvidia-native.md) —
-  for managed GPU environments that forbid a nested daemon.
-- [SGLang configuration reference](config/sglang/README.md) — every `.env.sglang`
-  variable, token-budget invariants, and tuning order. Production 35B templates
-  for RTX 4090, RTX 5090, and two-GPU hosts live under `config/sglang/`.
-
-## Using the TUI
-
-Run without a task for an interactive session, or pass one and stay in the
-session for follow-ups:
-
-```bash
-uv run frontier-agent --mode agent_team --cwd /repo \
-  "Research the alternatives, verify the evidence, and write a report"
-
-# One-shot, line mode, or resume a saved session
-uv run frontier-agent --mode react --cwd /repo -p "explain src/main.py"
-uv run frontier-agent --mode agent_team --no-tui "compare these implementations"
-uv run frontier-agent --resume
-
-# Attach read-only documents before the TUI starts (repeatable)
-uv run frontier-agent --mode react --cwd /repo \
-  --input ~/Downloads/claim.pdf --input ~/Desktop/photo.jpg
-```
-
-The sidebar carries the plan/task board, live tool activity, deliverables, and a
-session-scoped diff. While a workflow is busy, typing a follow-up queues it for
-the next safe turn boundary rather than interrupting the run.
-
-For the four sidebar tabs, previews, approvals, attachments, clipboard support,
-keys, and Agent Team live steering, see the
-[TUI user guide](docs/tui-user-guide.md)
-([中文使用教程](docs/tui-user-guide.zh-CN.md)). The full slash-command, option,
-and theming reference is [`apodex/README.md`](apodex/README.md).
-
-## Workflow modes
-
-| Mode | Best for | Execution model |
-|---|---|---|
-| `react` | focused research, repository analysis, document/file work | one stateful agent using the `tui` workflow profile |
-| `agent_team` | broad questions that benefit from decomposition and parallel investigation | coordinator, persistent task board, bounded parallel sub-agents, report collection, synthesis |
-
-Agent Team parallelism is additional to benchmark concurrency. When evaluating,
-start with `--concurrency 1`; total simultaneous model calls can approach runner
-concurrency multiplied by the team spawn limit.
-
-Set `SWARM_NO_WEB=1` to disable Agent Team web tools or `REACT_NO_WEB=1` for
-closed-book ReAct tasks.
-
-## Filesystem and security model
-
-| Path | Policy | Purpose |
-|---|---|---|
-| `/inputs` | read-only | supplied documents and benchmark inputs |
-| `/workspace` | read-write | source checkout, extracted data, scratch work |
-| `/outputs` | controlled read-write | final persistent deliverables |
-
-File and shell tools share this one task sandbox and path policy. Interactive
-sessions add an approval gate on writes, deletion, package installation, and
-risky shell commands; some operations stay denied even with `--yes`; and file
-mutations are journaled so `/revert` can undo them.
-
-Details: [sandboxing and path policy](docs/framework.md#sandboxing),
-[approval and trace behavior](apodex/README.md#safety), and
-[the security policy](SECURITY.md).
-
-## Development
-
-```bash
-uv sync --frozen --extra sandbox --extra document-readers --extra eval --extra dev
-uv run pytest -q
-uv run ruff check .
-```
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the full development environment,
-pre-flight checks, session debugging, and submission process. Building the
-container image is covered in
-[Run FrontierAgent in Docker](docs/install/docker.md#build-from-the-current-checkout).
-
-## Benchmark evaluation
-
-The evaluation harness runs each benchmark question in an isolated subprocess,
-supports resumable multi-run experiments, and dispatches benchmark-specific
-deterministic or model-based judges. A minimal smoke run, once the datasets are
-downloaded per [the evaluation guide](docs/eval.md#datasets), is:
-
-```bash
-uv sync --extra eval --extra sandbox --extra document-readers
-uv run python -m benchmarks.public.runner.run_subprocess \
-  --benchmark browsecomp --pipeline stateful-react-agent --profile default \
-  --limit 1 --concurrency 1 --out ./results/smoke
-```
-
-The [evaluation guide](docs/eval.md) is the canonical operator reference for
-credentials, judge preflight, datasets, file benchmarks, execution, and result
-inspection. The [benchmark registry](benchmarks/README.md) lists dataset keys,
-default pipelines, scoring implementations, and extension points.
-FrontierSearchBench has its own external scorer and an isolation requirement, so
-it is documented separately in
-[FrontierSearchBench evaluation](docs/eval-frontier-search.md).
-
-## Supported benchmarks
-
-BrowseComp, BrowseComp-ZH, xbench-DeepResearch, Humanity's Last Exam (text-only),
-SuperChem, FrontierScience-Research, FrontierScience-Olympiad, DeepSearchQA,
-WideSearch, FrontierSearchBench, OfficeQA, GDPval, APEX, and OneMillion-Bench.
-
-GDPval uses deterministic deliverable validation in this open-source harness;
-the agentic pairwise grader is intentionally excluded. The
-[benchmark registry](benchmarks/README.md#supported-benchmarks) is authoritative
-for each dataset key, its default pipeline, and its scoring implementation.
-
-## Apodex-1.1 performance
-
-The chart above compares the two FrontierAgent workflows with the Apodex-1.0
-baseline and selected external systems. The Apodex results are summarized here:
-
-| Configuration | APEX-Agents | GDPval | FrontierFinance | FrontierScience-Research | BioMysteryBench | HLE |
-|---|---:|---:|---:|---:|---:|---:|
-| Apodex-1.1 Agent Team | 38.5 | 78.8 | 54.3 | 63.3 | 35.3 | 56.1 |
-| Apodex-1.1 ReAct | 34.4 | 69.5 | 48.7 | 55.0 | 23.5 | 53.2 |
-| Apodex-1.0 | 16.5 | 59.3 | 40.3 | 28.3 | 17.6 | 49.0 |
-
-Earlier Apodex-1.0 checkpoints remain available in the
-[Hugging Face collection](https://huggingface.co/collections/apodex/apodex-1),
-with model cards and serving guidance.
-
-## Citation
-
-Cite the current release:
-
-```bibtex
-@article{apodex11,
-  title         = {Apodex-1.1: Scaling Agentic Intelligence for Complex Work},
-  author        = {Apodex Team},
-  year          = {2026},
-  eprint        = {2608.23283},
-  archivePrefix = {arXiv},
-  primaryClass  = {cs.AI},
-  url           = {https://arxiv.org/abs/2608.23283}
-}
-```
-
-```bibtex
-@misc{frontierchallenge,
-  title        = {FrontierChallenge: Evaluating Scientific Workflow Completion},
-  author       = {Su, Liangcai and Feng, Zhaopeng and Chen, Zhuo and Zhang, Zhen
-                  and Lin, Xiang and Li, Ruilin and Zhang, Handuo and Wang, Ning
-                  and Wen, Kailong and Guo, Yueqi and Xing, Feng and Guo, Yiling
-                  and Qian, Chenxiong and Du, Simon Shaolei and Bing, Lidong
-                  and Wang, Xinyu},
-  year         = {2026}
-}
-```
-
-For work that refers specifically to the previous generation:
-
-```bibtex
-@techreport{apodex10,
-  title  = {Apodex-1.0: A Verification-Centric Agent Team for Discoverative Intelligence},
-  author = {Apodex Team},
-  year   = {2026}
-}
-```
-
-## License
-
-Apache 2.0 — see [LICENSE](./LICENSE).
-
-## Star History
-
-<a href="https://github.com/ApodexAI/FrontierAgent/stargazers">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ApodexAI/FrontierAgent/star-history/assets/star-history/star-history-dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/ApodexAI/FrontierAgent/star-history/assets/star-history/star-history-light.svg" />
-    <img alt="Star History Chart" src="https://raw.githubusercontent.com/ApodexAI/FrontierAgent/star-history/assets/star-history/star-history-light.svg" />
-  </picture>
-</a>
+## 验证与后续工作
+
+- Android：141 项核心断言；先前 Android 15 ARM64 模拟器通过 734 项界面断言。真实安卓设备及旧系统仍待验证。
+- iOS：146 项核心、82 项 CLI/转发、27 项设置检查；iPhone 真机通过切换模型后重试测试，并完成 Release 安装。
+- 大部分移动模型测试使用固定响应，不消耗真实模型额度；历史真实 CLI 测试和具体边界见 [验证记录](docs/mobile/VERIFICATION.md)。
+- 后续计划：两端模型管理功能对齐、iPad/真机安卓适配验证、发布签名与分发流程、更多文件格式。
+
+## 开源与致谢
+
+保留上游 [Apache License 2.0](LICENSE)、作者归属和提交历史；本分支改动见 [NOTICE](NOTICE)、
+[改动清单](docs/MODIFICATIONS.md) 和 [开发日志](DEVLOG.md)。新增自有代码按 Apache-2.0 提供，第三方组件按各自许可。
+
+iOS 内核来自 [OpenMinis/ish-arm64](https://github.com/OpenMinis/ish-arm64)，参考
+[codex-on-ish](https://github.com/OpenMinis/MinisSkills/tree/main/codex-on-ish)；包含 GPL 许可组件，
+**不能把整个 iOS 二进制简单视为只有 Apache-2.0 许可**。具体版本、许可文本与源码说明见
+[第三方组件说明](THIRD_PARTY_NOTICES.md) 和 [iOS Runtime Notices](iosapp/Runtime/Notices/THIRD-PARTY.md)。
+发布包含这些组件的二进制前，需要同时提供对应源码与构建材料。

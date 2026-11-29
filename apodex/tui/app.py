@@ -208,6 +208,10 @@ class PromptInput(Input):
     """Prompt that routes paste through attachment and multiline handling."""
 
     def _on_paste(self, event: events.Paste) -> None:
+        # Textual dispatches handlers along the MRO: without prevent_default,
+        # Input's own paste handler runs after this one and inserts the same
+        # text a second time. stop() alone only halts bubbling to ancestors.
+        event.prevent_default()
         if event.text:
             self.app.paste_clipboard_text(event.text)  # type: ignore[attr-defined]
         else:
@@ -1501,8 +1505,17 @@ class FrontierAgentApp(App):
 
     async def _model_modal(self) -> None:
         models = list(getattr(self.session, "models", []) or [])
-        current = self.session.cfg.model
-        chosen = await self.push_screen_wait(ModelScreen(models, current))
+        # ``model_label`` names the picker entry that produced the active model
+        # (e.g. ``deepseek:deepseek-chat``); ``cfg.model`` is the wire id, which
+        # matches no entry once a provider-qualified choice is in use.
+        current = getattr(self.session, "model_label", "") or self.session.cfg.model
+        choices = getattr(self.session, "model_choices", {}) or {}
+        labels = {
+            name: choice.display
+            for name, choice in choices.items()
+            if name in models
+        }
+        chosen = await self.push_screen_wait(ModelScreen(models, current, labels))
         if chosen and chosen != current:
             # Reuse the session's switch logic (rebuild client + refresh env).
             await self.session._slash(f"/model {chosen}")

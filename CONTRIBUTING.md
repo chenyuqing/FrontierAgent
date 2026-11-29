@@ -3,6 +3,23 @@
 Thank you for your interest in contributing to FrontierAgent! This document
 provides guidelines and instructions for contributing.
 
+This is the community desktop/mobile derivative maintained at
+`chenyuqing/FrontierAgent`. Open issues and pull requests against this repository
+for its native clients and local integrations; upstream-specific changes can be
+proposed separately to ApodexAI/FrontierAgent.
+
+## Mobile development
+
+- Android setup and checks: [androidapp/README.md](androidapp/README.md).
+- iOS setup and checks: [iosapp/README.md](iosapp/README.md).
+- Current validation coverage: [docs/mobile/VERIFICATION.md](docs/mobile/VERIFICATION.md).
+- Record local behavior changes and limitations in [DEVLOG.md](DEVLOG.md).
+  Keep `CHANGELOG.md` as the preserved upstream release record.
+- Use synthetic keys and fixtures in tests. Never commit personal `.env`,
+  provider credentials, sessions, certificates, provisioning profiles or signing keys.
+- Changes to embedded runtime versions must update their pinned hashes,
+  license/source notices and verification evidence together.
+
 ## Getting Started
 
 1. **Fork** the repository on GitHub.
@@ -116,7 +133,7 @@ uv run python tools/import_smoke.py
 
 ## Reporting Issues
 
-- Use [GitHub Issues](https://github.com/ApodexAI/FrontierAgent/issues) to
+- Use [GitHub Issues](https://github.com/chenyuqing/FrontierAgent/issues) to
   report bugs or request features.
 - Include steps to reproduce, expected behavior, and actual behavior.
 - Attach relevant logs or error messages.
@@ -131,4 +148,6 @@ uv run python tools/import_smoke.py
 ## License
 
 By contributing, you agree that your contributions will be licensed under the
-[Apache License 2.0](LICENSE).
+[Apache License 2.0](LICENSE), except contributions to files or third-party
+components that already carry a different license. Preserve their existing
+terms and attribution; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

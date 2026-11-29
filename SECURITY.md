@@ -1,45 +1,27 @@
-# Security Policy
+# Security policy
 
-## Reporting a Vulnerability
+This community derivative is maintained separately from ApodexAI/FrontierAgent.
 
-If you discover a security vulnerability in FrontierAgent, please report it
-responsibly.
+## Report privately
 
-**Do not open a public GitHub issue for security vulnerabilities.**
+Please use [GitHub private vulnerability reporting](https://github.com/chenyuqing/FrontierAgent/security/advisories/new).
+Do not post API keys, device identifiers, conversations, signing files or exploitable vulnerability details in public issues.
+If private reporting is unavailable, open an issue requesting a private contact channel without disclosing the vulnerability.
 
-Instead, please email: **security@apodex.ai**
+Include the affected platform/version, reproduction steps using synthetic data, impact and a proposed fix if available.
+This is a community project; no guaranteed response time is currently offered.
+Issues affecting the original framework can also be reported according to the
+[upstream security policy](https://github.com/ApodexAI/FrontierAgent/security/policy).
 
-Include the following in your report:
+## Scope and current development versions
 
-- Description of the vulnerability
-- Steps to reproduce
-- Potential impact
-- Suggested fix (if any)
+- Android 0.5.x: model credentials, local files, WebView, provider requests and embedded CLI.
+- iOS 0.2.x: Keychain, local files, WKWebView, CLI interpreter and loopback relay.
+- Desktop: tool permissions, sandbox boundaries, provider configuration and native bridges.
 
-## Response Timeline
+The mobile apps send prompts and selected source material to the user's chosen model provider.
+Keys stay in the platform secure store; users control which provider receives their requests.
+Generated reports may contain imported material: review a report before sharing it.
 
-- **Acknowledgment**: within 48 hours
-- **Initial assessment**: within 1 week
-- **Fix and disclosure**: coordinated with the reporter
-
-## Supported Versions
-
-| Version | Supported          |
-|---------|--------------------|
-| 0.1.x   | ✅ Current release |
-
-## Scope
-
-The following are in scope for security reports:
-
-- Sandbox escape in `bwrap` / container isolation
-- Arbitrary code execution outside the sandbox
-- Credential leakage (API keys, tokens)
-- Path traversal in file read/write tools
-- Prompt injection leading to unauthorized actions
-
-## Acknowledgments
-
-We appreciate the security research community's efforts in helping keep
-FrontierAgent safe. Reporters will be credited in release notes (unless
-anonymity is preferred).
+The public repository excludes personal `.env` files, app containers, signing material, session data,
+build caches and developer-signed packages. Revoke any credential accidentally disclosed in a log or issue.

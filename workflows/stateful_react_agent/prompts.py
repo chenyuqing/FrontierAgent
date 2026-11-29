@@ -37,6 +37,39 @@ non-English language, you MUST formulate your `web_search` query in English.
 """
 
 
+# Plan-tool guidance, appended only when ``todo_write`` is actually bound.
+#
+# Conditional because benchmark profiles never bind the tool: naming it
+# unconditionally would advertise a tool that isn't in the request, which is
+# exactly the shape that provokes hallucinated calls. The caller checks
+# ``tool_names`` the same way it gates ``BOARD_PROMPT_ADDENDUM``.
+#
+# The "exactly one in_progress" rule matches the periodic reminder in
+# ``apodex/observers.py`` — the two texts must agree, or a long run gets
+# contradictory instructions.
+_PLAN_TOOL_ADDENDUM = """
+
+# Task Planning with `todo_write`
+
+For any task that takes more than a couple of steps, maintain a visible plan \
+with the `todo_write` tool. The user watches this plan in a side panel, so it \
+doubles as your progress report.
+
+- **Create the plan early** — call `todo_write` once you understand the task, \
+before doing the bulk of the work. Break it into concrete, verifiable steps.
+- **Keep it current.** Mark a step `completed` as soon as it is done, and keep \
+**exactly one** step `in_progress`.
+- **Re-plan when reality differs.** Add steps you discover along the way \
+rather than silently doing unlisted work.
+- Skip the plan for genuinely simple requests — a single question, a one-line \
+edit. An unnecessary checklist is noise.
+
+Each item is `{content, status}`, where status is `pending`, `in_progress`, or \
+`completed`. Each `todo_write` call replaces the whole list, so send the full \
+list every time, not just the changed item.
+"""
+
+
 # FrontierScience problem-solving guide, appended only when ``fs_mode=True``
 # (off by default; not needed for officeqa/gdpval/onemillion). Kept local so
 # this workflow has no cross-workflow import.
@@ -69,6 +102,15 @@ def get_react_system_prompt(*, fs_mode: bool = False) -> str:
     if fs_mode:
         prompt += _FS_PROBLEM_GUIDE
     return prompt
+
+
+def plan_tool_addendum(tool_names: list[str]) -> str:
+    """Plan-tool guidance, or empty when ``todo_write`` is not bound.
+
+    Returning "" rather than raising keeps the caller a plain concatenation and
+    makes the benchmark path (which binds no plan tool) a no-op.
+    """
+    return _PLAN_TOOL_ADDENDUM if "todo_write" in tool_names else ""
 
 
 # Direct-inference prompt — used by profiles with ``agent.direct: true``. The

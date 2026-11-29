@@ -1,0 +1,174 @@
+import XCTest
+
+@MainActor
+final class FrontierUITests: XCTestCase {
+    private func launch(demo: Bool = false, largeText: Bool = false, runtime: Bool = false) -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        if demo { app.launchArguments.append("--ui-demo") }
+        if runtime { app.launchArguments.append("--ui-runtime-testing") }
+        if largeText { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
+        app.launch(); return app
+    }
+    func testWelcomeAndSettings() {
+        let app = launch()
+        let input = app.descendants(matching: .any)["researchInput"].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 10)); XCTAssertTrue(input.isHittable)
+        let send = app.buttons["sendResearch"]
+        XCTAssertTrue(send.exists); XCTAssertFalse(send.isEnabled)
+        app.buttons["模型与设置"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["addChatGroup"].waitForExistence(timeout: 5))
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "editGroup-")).firstMatch.tap()
+        XCTAssertTrue(app.textFields["endpointInput"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.textFields["modelInput"].exists)
+        XCTAssertTrue(app.buttons["testConnection"].exists)
+        XCTAssertTrue(app.buttons["modelTransport"].exists || app.descendants(matching: .any)["modelTransport"].exists)
+        XCTAssertTrue(app.buttons["fetchModels"].exists)
+        app.buttons["取消"].tap()
+        app.buttons["关闭"].tap()
+        XCTAssertTrue(input.isHittable)
+        attach(app, "welcome")
+    }
+    func testAddGroupsAndSwitchModel() {
+        let app = launch()
+        app.buttons["模型与设置"].firstMatch.tap()
+        app.buttons["addChatGroup"].tap()
+        let key = app.secureTextFields["apiKeyInput"]
+        XCTAssertTrue(key.waitForExistence(timeout: 5)); key.tap(); key.typeText("fixture-not-a-real-key")
+        app.textFields["modelInput"].tap(); app.textFields["modelInput"].typeText("fixture-chat")
+        app.buttons["saveGroup"].tap()
+        XCTAssertTrue(app.buttons["使用新的对话模型组"].waitForExistence(timeout: 5))
+        let addImage = app.buttons["addImageGroup"]
+        for _ in 0..<3 { if addImage.isHittable { break }; app.swipeUp() }
+        addImage.tap()
+        let endpoint = app.textFields["endpointInput"]
+        XCTAssertTrue(endpoint.waitForExistence(timeout: 5)); endpoint.tap(); endpoint.typeText("https://image.invalid/v1")
+        app.secureTextFields["apiKeyInput"].tap(); app.secureTextFields["apiKeyInput"].typeText("image-fixture-key")
+        let imageModel = app.textFields["modelInput"]; imageModel.tap(); imageModel.typeText("fixture-image")
+        app.buttons["saveGroup"].tap()
+        XCTAssertTrue(app.buttons["使用新的生图模型组"].waitForExistence(timeout: 5))
+        app.buttons["关闭"].tap()
+        app.buttons["switchModel"].tap()
+        XCTAssertTrue(app.navigationBars["切换模型"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "switchGroup-")).count, 1)
+        XCTAssertFalse(app.staticTexts["deepseek-chat"].exists)
+        XCTAssertTrue(app.staticTexts["这里只显示各模型组在设置中选定的模型。要更换组内模型，请前往“模型与设置”。"].exists)
+        attach(app, "selected-models-switcher")
+        app.buttons["完成"].tap()
+        attach(app, "groups-and-image-model")
+    }
+    func testExtraHighReasoning() {
+        let app = launch()
+        let settings = app.buttons["模型与设置"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 10)); settings.tap()
+        let addGroup = app.buttons["addChatGroup"]
+        if !addGroup.waitForExistence(timeout: 5) { settings.tap() }
+        XCTAssertTrue(addGroup.waitForExistence(timeout: 5)); addGroup.tap()
+        let key = app.secureTextFields["apiKeyInput"]
+        XCTAssertTrue(key.waitForExistence(timeout: 5)); key.tap(); key.typeText("fixture-not-a-real-key")
+        app.textFields["modelInput"].tap(); app.textFields["modelInput"].typeText("fixture-chat")
+        let effort = app.buttons["reasoningEffort"]
+        for _ in 0..<3 { if effort.isHittable { break }; app.swipeUp() }
+        XCTAssertTrue(effort.exists); effort.tap()
+        app.buttons["极高"].tap()
+        app.buttons["saveGroup"].tap()
+        let savedGroup = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "editGroup-", "新的对话模型组")).firstMatch
+        XCTAssertTrue(savedGroup.waitForExistence(timeout: 5)); savedGroup.tap()
+        XCTAssertTrue(effort.waitForExistence(timeout: 5))
+        XCTAssertTrue((effort.label + String(describing: effort.value)).contains("极高"))
+        attach(app, "extra-high-reasoning")
+    }
+    func testModelListRequiresManualRequest() {
+        let app = launch()
+        let settings = app.buttons["模型与设置"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 10)); settings.tap()
+        let addGroup = app.buttons["addChatGroup"]
+        if !addGroup.waitForExistence(timeout: 5) { settings.tap() }
+        XCTAssertTrue(addGroup.waitForExistence(timeout: 5)); addGroup.tap()
+        let key = app.secureTextFields["apiKeyInput"]
+        XCTAssertTrue(key.waitForExistence(timeout: 5)); key.tap(); key.typeText("fixture-not-a-real-key")
+        app.textFields["modelInput"].tap(); app.textFields["modelInput"].typeText("fixture-chat")
+        let result = app.staticTexts["modelsResult"]
+        // Isolated mode reports every discovery attempt without contacting a provider.
+        XCTAssertFalse(result.waitForExistence(timeout: 2), "Editing credentials or moving focus must not fetch models")
+        app.buttons["fetchModels"].tap()
+        XCTAssertTrue(result.waitForExistence(timeout: 5))
+        XCTAssertTrue(result.label.contains("界面预览模式不发送网络请求"))
+        app.buttons["saveGroup"].tap()
+        let savedGroup = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "editGroup-", "新的对话模型组")).firstMatch
+        XCTAssertTrue(savedGroup.waitForExistence(timeout: 5)); savedGroup.tap()
+        XCTAssertTrue(app.buttons["fetchModels"].waitForExistence(timeout: 5))
+        XCTAssertFalse(result.waitForExistence(timeout: 2), "Reopening a saved group must not fetch models")
+        attach(app, "manual-model-discovery")
+    }
+    func testRetryAfterSwitchingModel() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing", "--ui-retry-demo", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let retry = app.buttons["retryRequest"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 10))
+        XCTAssertTrue(retry.label.contains("fixture-a"))
+        app.buttons["switchModel"].tap()
+        XCTAssertTrue(app.navigationBars["切换模型"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["fixture-hidden-from-home"].exists)
+        let replacement = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "switchGroup-", "fixture-b")).firstMatch
+        XCTAssertTrue(replacement.exists); replacement.tap()
+        XCTAssertTrue(retry.waitForExistence(timeout: 5)); XCTAssertTrue(retry.label.contains("fixture-b"))
+        attach(app, "retry-with-selected-model")
+        retry.tap()
+        XCTAssertTrue(app.staticTexts["已使用切换后的模型重试原问题。"].waitForExistence(timeout: 5))
+        XCTAssertFalse(retry.exists)
+        XCTAssertEqual(app.staticTexts.matching(identifier: "请整理这项计划的三个步骤").count, 1)
+        attach(app, "retry-completed")
+    }
+    func testReportEvidenceAndFiles() {
+        let app = launch(demo: true)
+        let evidence = app.buttons["查看证据"]
+        XCTAssertTrue(evidence.waitForExistence(timeout: 10)); evidence.tap()
+        XCTAssertTrue(app.navigationBars["证据与来源"].exists)
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "如何核对来源")).firstMatch.exists)
+        app.buttons["完成"].firstMatch.tap()
+        if app.tabBars.buttons["资料"].exists { app.tabBars.buttons["资料"].tap() } else { app.staticTexts["资料"].firstMatch.tap() }
+        XCTAssertTrue(app.buttons["importFiles"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["report.md"].exists)
+        attach(app, "report-files")
+    }
+    func testOfflineCheckIsSeparateFromProviderTest() {
+        let app = launch()
+        app.buttons["模型与设置"].firstMatch.tap()
+        let check = app.buttons["checkCodexRuntime"]
+        for _ in 0..<4 { if check.isHittable { break }; app.swipeUp() }
+        XCTAssertTrue(check.waitForExistence(timeout: 5)); check.tap()
+        let message = app.staticTexts["界面预览模式不运行离线自检"]
+        for _ in 0..<4 { if message.isHittable { break }; app.swipeDown() }
+        XCTAssertTrue(message.exists)
+        attach(app, "codex-offline-check")
+    }
+    func testAccessibilityTextAndRotation() {
+        let app = launch(largeText: true)
+        XCTAssertTrue(app.buttons["sendResearch"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["sendResearch"].isHittable)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(app.buttons["sendResearch"].isHittable)
+        attach(app, "large-text-landscape")
+        XCUIDevice.shared.orientation = .portrait
+    }
+    func testActualEmbeddedCodexRunsOffline() {
+        let app = launch(runtime: true)
+        app.buttons["模型与设置"].firstMatch.tap()
+        let check = app.buttons["checkCodexRuntime"]
+        for _ in 0..<5 { if check.isHittable { break }; app.swipeUp() }
+        XCTAssertTrue(check.waitForExistence(timeout: 5)); check.tap()
+        let result = app.staticTexts["connectionTestResult"]
+        let passed = NSPredicate(format: "label CONTAINS %@", "离线自检通过：codex-cli 0.130.0")
+        expectation(for: passed, evaluatedWith: result)
+        waitForExpectations(timeout: 120)
+        for _ in 0..<4 { if result.isHittable { break }; app.swipeDown() }
+        attach(app, "actual-codex-offline")
+    }
+    private func attach(_ app: XCUIApplication, _ name: String) {
+        let attachment = XCTAttachment(screenshot: app.screenshot()); attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
+    }
+}

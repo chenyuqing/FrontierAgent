@@ -14,6 +14,11 @@ import pytest
 import apodex.profiles as P
 from frontier_agent.infra import providers
 
+# The loaders pull the checkout's .env into os.environ, which would leak a
+# developer's real numbered slots (``OPENAI_MODEL_2`` …) into every profile
+# these tests build — see ``isolated_openai_env``.
+pytestmark = pytest.mark.usefixtures("isolated_openai_env")
+
 
 @pytest.fixture(autouse=True)
 def _fresh_caches():
@@ -103,6 +108,28 @@ def test_native_workflow_modes_are_explicit_and_use_shipped_profiles(monkeypatch
     assert (team.workflow, team.workflow_profile) == (
         "agent_team", "tui",
     )
+
+
+def test_openai_models_env_expands_into_the_selectable_list(monkeypatch):
+    """``OPENAI_MODELS`` is a flat .env list; the profile ``models:`` fans it out.
+
+    The TUI picker (``/model``) lists ``profile.models``; without the split a
+    comma-joined variable would surface as one bogus model id.
+    """
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://example.test/v1")
+    monkeypatch.setenv("OPENAI_MODEL", "primary")
+    monkeypatch.delenv("OPENAI_MODELS", raising=False)
+
+    assert P.get_profile("react").models == ["primary"]
+
+    P._CACHE.clear()
+    monkeypatch.setenv("OPENAI_MODELS", "second, third ,primary")
+    extra = P.get_profile("react")
+
+    assert extra.models == ["primary", "second", "third"]
+    # The first entry stays the default.
+    assert extra.model_config.model == "primary"
 
 
 def test_workflow_modes_expose_the_tools_their_workflow_profile_binds(monkeypatch):

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 # =====================================================================
 # Search query language rule
 # =====================================================================
@@ -49,6 +51,33 @@ CHART_NOTE = (
     "falls outside its clip box. Do not rely on looking at the image — "
     "clipped white text on a white background is invisible."
 )
+
+
+# Figure output format. The model writes the plotting code itself, so the
+# format is a prompt directive, not a tool default — and it has to ride in the
+# prompt for the same reason as CHART_NOTE (no SkillInjectionMiddleware here).
+# ``FRONTIER_AGENT_FIGURE_FORMAT=svg`` asks for vector output; anything else
+# (or unset) leaves the raster default untouched. stateful_react_agent carries
+# its own copy for the same reason.
+FIGURE_FORMAT_ENV = "FRONTIER_AGENT_FIGURE_FORMAT"
+
+FIGURE_FORMAT_SVG_NOTE = (
+    "\n\nFIGURE FORMAT: save every chart/figure as SVG (`.svg`) unless the task "
+    "explicitly demands another format — vector output stays sharp at any zoom "
+    "or print size, which is what this user wants by default. matplotlib: "
+    "`fig.savefig('<path>.svg', bbox_inches='tight')` needs no extra packages; "
+    "plotly needs kaleido for a static file (`python -m pip install -q kaleido`), "
+    "so prefer matplotlib when the format matters. Keep raster output only for "
+    "content SVG cannot hold (photos, screenshots). Name the file `.svg` and "
+    "reference it (e.g. `/outputs/chart.svg`) exactly as you would a PNG."
+)
+
+
+def figure_format_note() -> str:
+    """The figure-format directive, or "" when the raster default is wanted."""
+    if os.environ.get(FIGURE_FORMAT_ENV, "").strip().lower() == "svg":
+        return FIGURE_FORMAT_SVG_NOTE
+    return ""
 
 
 # =====================================================================
@@ -1032,7 +1061,7 @@ def get_main_system_prompt(
     prompt += SEARCH_QUERY_LANGUAGE_NOTE
     if fs_mode:
         prompt += FS_PROBLEM_GUIDE
-    prompt += CHART_NOTE
+    prompt += CHART_NOTE + figure_format_note()
     prompt += document_toolchain_note
     prompt += render_client_mcp_tools_section(mcp_tool_names, mcp_tool_specs)
     return prompt
@@ -1093,7 +1122,7 @@ def get_subagent_system_prompt(
     # Preserve the cache hierarchy when adding prompt sections:
     # cross-task constants → task-level runtime facts → per-agent role.
     # Sub-agents are the ones that actually run the plotting code.
-    prompt += CHART_NOTE
+    prompt += CHART_NOTE + figure_format_note()
     prompt += mcp_section
     prompt += runtime_suffix
     # Keep the per-agent role last so every stable section above remains in the

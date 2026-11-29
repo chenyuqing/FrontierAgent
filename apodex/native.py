@@ -53,6 +53,13 @@ def prepare_native_runtime(
     env = os.environ if environ is None else environ
     workspace_path = Path(workspace).expanduser().resolve()
     original_home = Path(env.get("HOME") or Path.home()).expanduser().resolve()
+    # Preserve the official model client's config before isolating tool HOME.
+    # Credentials remain in that directory and are never copied into the workspace.
+    env.setdefault(
+        "FRONTIER_AGENT_CODEX_HOME", env.get("CODEX_HOME") or str(original_home / ".codex"),
+    )
+    # Ego Lite belongs to the desktop user, not the workspace-local tool HOME.
+    env.setdefault("FRONTIER_AGENT_EGO_BROWSER_HOME", str(original_home))
     root = workspace_path / ".apodex" / "runtime" / "native"
     runs = workspace_path / ".apodex" / "runs"
     home = root / "home"

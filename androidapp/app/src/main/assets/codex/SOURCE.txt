@@ -1,0 +1,4 @@
+Unmodified official OpenAI Codex CLI 0.172.0
+https://github.com/openai/codex/tree/rust-v0.172.0
+Official @openai/codex Linux musl builds.
+Pinned archive hashes and download URLs are in androidapp/prepare-codex.py.

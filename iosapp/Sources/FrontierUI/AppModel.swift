@@ -1,0 +1,305 @@
+import Foundation
+import SwiftUI
+import Security
+import FrontierCore
+import FrontierCodex
+#if os(iOS)
+import UIKit
+#endif
+
+enum KeyVault {
+    static let service = "ai.frontier.native-ios"
+    static func read(account: String = "model-api-key") throws -> String {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account, kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
+        var value: CFTypeRef?; let status = SecItemCopyMatching(query as CFDictionary, &value)
+        if status == errSecItemNotFound { return "" }
+        guard status == errSecSuccess, let bytes = value as? Data else { throw FAError("无法读取钥匙串，请解锁设备后重试") }
+        return String(decoding: bytes, as: UTF8.self)
+    }
+    static func write(_ key: String, account: String = "model-api-key") throws {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
+        let data: [String: Any] = [kSecValueData as String: Data(key.utf8), kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+        let status = SecItemUpdate(query as CFDictionary, data as CFDictionary)
+        if status == errSecItemNotFound {
+            guard SecItemAdd(query.merging(data) { _, b in b } as CFDictionary, nil) == errSecSuccess else { throw FAError("无法保存 API Key 到钥匙串") }
+        } else if status != errSecSuccess { throw FAError("无法更新钥匙串") }
+    }
+}
+@MainActor @Observable public final class AppModel {
+    public var session = ResearchSession()
+    public var sessions: [ResearchSession] = []
+    public var files: [WorkspaceFile] = []
+    public private(set) var configuration = ModelConfiguration()
+    private var groupKeys: [UUID: String] = [:]
+    private var configurationReady = false
+    public var settings: ConnectionSettings { configuration.chat.connection }
+    public var key: String { groupKeys[configuration.chatID] ?? "" }
+    public var chatGroups: [ModelGroup] { configuration.groups.filter { $0.kind == .chat } }
+    public var imageGroups: [ModelGroup] { configuration.groups.filter { $0.kind == .image } }
+    public var imageGroup: ModelGroup? { configuration.image }
+    public var imageAvailability: ImageModelAvailability {
+        guard !imageGroups.isEmpty else { return .notConfigured }
+        guard let group = imageGroup else { return .disabled }
+        return key(for: group).trimmed.isEmpty ? .missingKey : .ready
+    }
+    public func key(for group: ModelGroup) -> String { groupKeys[group.id] ?? "" }
+    public var connectionBusy: Bool { session.running || testing }
+    private static func account(_ id: UUID) -> String { "model-group-" + id.uuidString }
+    public var notice: String?
+    public var testing = false
+    public var testResult = ""
+    public var showSettings = false
+    public let browser = WebReader()
+    private let isolated: Bool
+    private let modelOverride: (any ModelServing)?
+    private var store: SessionStore?
+    private var task: Task<Void, Never>?
+    private var connectionTest: Task<Void, Never>?
+    #if os(iOS)
+    private var backgroundID = UIBackgroundTaskIdentifier.invalid
+    #endif
+    public init(root: URL? = nil, isolated: Bool = false, demo: Bool = false, modelOverride: (any ModelServing)? = nil) {
+        self.isolated = isolated
+        self.modelOverride = isolated ? modelOverride : nil
+        do {
+            let root = root ?? (isolated ? FileManager.default.temporaryDirectory.appendingPathComponent("FA-preview-" + UUID().uuidString) : FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("FrontierNative"))
+            let store = try SessionStore(root: root); self.store = store
+            let groupURL = root.appendingPathComponent("model-groups.json")
+            if FileManager.default.fileExists(atPath: groupURL.path) {
+                var loaded = try JSONDecoder().decode(ModelConfiguration.self, from: Data(contentsOf: groupURL))
+                try loaded.normalize(); configuration = loaded
+                for group in configuration.groups { groupKeys[group.id] = isolated ? "" : try KeyVault.read(account: Self.account(group.id)) }
+            } else {
+                let legacyURL = root.appendingPathComponent("connection.json")
+                let legacy = FileManager.default.fileExists(atPath: legacyURL.path) ? try JSONDecoder().decode(ConnectionSettings.self, from: Data(contentsOf: legacyURL)) : ConnectionSettings()
+                configuration = ModelConfiguration(legacy: legacy)
+                let oldKey = isolated ? "" : try KeyVault.read()
+                groupKeys[configuration.chatID] = oldKey
+                if !isolated { try KeyVault.write(oldKey, account: Self.account(configuration.chatID)) }
+                try JSONEncoder().encode(configuration).write(to: groupURL, options: .atomic)
+            }
+            configurationReady = true
+            // Remove the old untouched placeholder; saved provider models remain user choices.
+            let placeholderIDs = configuration.groups.filter {
+                $0.name == "默认对话" && $0.kind == .chat && $0.connection.model == "deepseek-chat" &&
+                $0.connection.endpoint.trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "/")) == "https://api.deepseek.com/v1" &&
+                $0.models.isEmpty && key(for: $0).trimmed.isEmpty
+            }.map(\.id)
+            if !placeholderIDs.isEmpty {
+                var next = configuration
+                for index in next.groups.indices where placeholderIDs.contains(next.groups[index].id) { next.groups[index].connection.model = "" }
+                if placeholderIDs.contains(next.chatID), let replacement = next.groups.first(where: { $0.kind == .chat && !$0.connection.model.trimmed.isEmpty && !key(for: $0).trimmed.isEmpty }) { next.chatID = replacement.id }
+                try writeConfiguration(next)
+            }
+            sessions = try store.sessions()
+            if let last = sessions.first { session = try store.load(last.id) }
+            if demo { try loadDemo(store) }
+            refreshFiles()
+        } catch { notice = safeError(error) }
+    }
+    private func loadDemo(_ store: SessionStore) throws {
+        session = ResearchSession(); session.title = "如何判断一份研究是否可靠？"; session.scope = .documents
+        let workspace = try store.workspace(session.id)
+        let passage = "研究结论应回到原始资料核对，明确区分直接证据、推断与尚未解决的问题。多个网站转载同一份资料，并不构成独立证据。"
+        _ = try workspace.importText(name: "研究方法.txt", data: Data(passage.utf8))
+        var notebook = ResearchNotebook(goal: session.title, scope: .documents)
+        _ = try notebook.plan(["questions": ["如何核对来源与结论？", "怎样识别研究的局限？"]])
+        try notebook.beforeRead("read_file", args: ["path": "inputs/研究方法.txt"])
+        _ = try notebook.observed("read_file", args: ["path": "inputs/研究方法.txt"], result: workspace.readPage("inputs/研究方法.txt"))
+        for q in ["Q1", "Q2"] { _ = try notebook.record(["question_id": .string(q), "source_id": "S1", "finding": "回到原文核对，并说明推断与证据的边界。", "quote": .string(passage)]) }
+        _ = try notebook.assess(["status": "ready", "assessment": "两个问题均有原文支持；本示例只有一份导入资料。", "limitations": "演示数据，仅用于检查原生界面。"])
+        _ = try notebook.finish(["content": "# 让结论有据可查\n\n可靠的研究，始于**可追溯的来源**，也需要诚实地说明未知之处。[S1]\n\n## 三个值得检查的细节\n\n- **回到原文**：检查结论是否被资料直接支持。\n- **确认独立性**：多个网站可能转述同一来源。\n- **说明局限**：区分事实、推断和待验证的问题。[S1]\n\n| 检查项 | 阅读时关注什么 |\n| --- | --- |\n| 证据 | 原始出处与连续原文 |\n| 判断 | 是否存在相反解释 |\n| 局限 | 哪些问题尚未解决 |"], workspace: workspace)
+        session.notebook = notebook; session.status = notebook.phaseTitle
+        session.messages = [TranscriptItem(role: "user", text: session.title), TranscriptItem(role: "tool", text: "阅读导入资料", detail: "已保存来源 S1 的原文。", success: true), TranscriptItem(role: "tool", text: "记录证据并复核", detail: "两个问题均已覆盖。", success: true), TranscriptItem(role: "report", text: notebook.report)]
+        try store.save(session); sessions = try store.sessions()
+    }
+    public var canSend: Bool { !session.running && !testing && !session.draft.trimmed.isEmpty && store != nil && configurationReady }
+    public var canRetry: Bool { !connectionBusy && store != nil && configurationReady && session.retryRequest != nil }
+    public func refreshFiles() { do { files = try store?.workspace(session.id).list() ?? [] } catch { notice = safeError(error) } }
+    public func persist() {
+        do { session.updatedAt = Date(); try store?.save(session); sessions = try store?.sessions() ?? [] } catch { notice = safeError(error) }
+    }
+    public func newSession() { guard !session.running else { return }; persist(); session = ResearchSession(); refreshFiles() }
+    public func select(_ id: UUID) {
+        guard !session.running else { return }; persist()
+        do { if let loaded = try store?.load(id) { session = loaded; refreshFiles() } } catch { notice = safeError(error) }
+    }
+    public var codexStatus: String { EmbeddedCodex.status }
+    public var codexActivity: String { EmbeddedCodex.shared.activity }
+    private func modelClient(group: ModelGroup? = nil, apiKey: String? = nil) throws -> any ModelServing {
+        if isolated {
+            guard let modelOverride else { throw FAError("界面预览模式不发送网络请求") }
+            return modelOverride
+        }
+        let settings = group?.connection ?? self.settings
+        let key = apiKey ?? self.key
+        if settings.transport == .codexCLI {
+            guard EmbeddedCodex.available else { throw FAError("此构建缺少 Codex 运行组件，请使用包含内置 CLI 的安装包") }
+            return CodexCliClient(settings: settings, key: key)
+        }
+        return ModelClient(settings: settings, key: key)
+    }
+    public func send(_ explicit: String? = nil) {
+        startRequest(explicit ?? session.draft, resuming: false)
+    }
+    public func retryLastRequest() {
+        guard canRetry, let request = session.retryRequest else { return }
+        startRequest(request, resuming: true)
+    }
+    private func startRequest(_ message: String, resuming: Bool) {
+        guard !session.running, !testing, let store else { return }
+        guard !message.trimmed.isEmpty else { return }
+        guard !key.trimmed.isEmpty else { showSettings = true; return }
+        do {
+            _ = try settings.url()
+            let identity = configuration.chatID.uuidString + "|" + settings.endpoint + "|" + settings.model + "|" + settings.transport.rawValue
+            if session.modelIdentity != identity {
+                session.history = ModelCodec.portableHistory(session.history); session.modelIdentity = identity
+            }
+            let imageClient: (any ImageGenerating)?
+            if let group = imageGroup, !key(for: group).trimmed.isEmpty {
+                imageClient = ImageGenerationClient(group: group, key: key(for: group))
+            } else { imageClient = nil }
+            let engine = try AgentEngine(session: session, store: store, model: try modelClient(), web: browser, images: imageClient, imageAvailability: imageAvailability) { [weak self] current in
+                self?.session = current; self?.refreshFiles()
+            }
+            session.running = true
+            task = Task { [weak self] in
+                await engine.run(message, resuming: resuming)
+                guard let self else { return }; self.task = nil; self.endBackground(); self.persist()
+            }
+        } catch {
+            session.pendingRequest = message
+            if !resuming {
+                session.pendingRequestStarted = false
+                session.messages.append(TranscriptItem(role: "user", text: message))
+                session.history.append(["role": "user", "content": .string(message)])
+                session.draft = ""
+            }
+            session.status = safeError(error)
+            session.messages.append(TranscriptItem(role: "notice", text: session.status))
+            persist()
+        }
+    }
+    public func stop() { task?.cancel(); browser.cancel() }
+    private func writeConfiguration(_ next: ModelConfiguration) throws {
+        guard configurationReady, let store else { throw FAError("模型设置未成功载入，请重新打开应用后再试") }
+        try JSONEncoder().encode(next).write(to: store.root.appendingPathComponent("model-groups.json"), options: .atomic)
+        configuration = next
+    }
+    public func saveGroup(_ group: ModelGroup, key: String, activate: Bool) throws {
+        guard !connectionBusy else { throw FAError("请先停止当前任务") }
+        guard configurationReady else { throw FAError("模型设置未成功载入，请重新打开应用后再试") }
+        try group.validate()
+        guard !key.trimmed.isEmpty, !key.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else { throw FAError("请填写有效 API Key") }
+        var next = configuration
+        if let index = next.groups.firstIndex(where: { $0.id == group.id }) { next.groups[index] = group } else { next.groups.append(group) }
+        if activate {
+            if group.kind == .chat { next.chatID = group.id } else { next.imageID = group.id }
+        }
+        try next.normalize()
+        if !isolated { try KeyVault.write(key.trimmed, account: Self.account(group.id)) }
+        do { try writeConfiguration(next) }
+        catch {
+            if !isolated { try? KeyVault.write(groupKeys[group.id] ?? "", account: Self.account(group.id)) }
+            throw error
+        }
+        groupKeys[group.id] = key.trimmed
+    }
+    public func selectGroup(_ id: UUID?, kind: ModelGroup.Kind) {
+        guard !connectionBusy else { return }
+        do {
+            var next = configuration
+            if let id {
+                guard let group = next.groups.first(where: { $0.id == id && $0.kind == kind }) else { throw FAError("模型组不存在") }
+                if kind == .chat { next.chatID = group.id } else { next.imageID = group.id }
+            } else if kind == .image { next.imageID = nil }
+            try writeConfiguration(next)
+        } catch { notice = safeError(error) }
+    }
+    public func selectModel(_ name: String, group: ModelGroup) {
+        guard !connectionBusy, group.models.contains(name) || group.connection.model == name else { return }
+        var updated = group; updated.connection.model = name
+        do { try saveGroup(updated, key: key(for: group), activate: true) } catch { notice = safeError(error) }
+    }
+    public func removeGroup(_ id: UUID) throws {
+        guard !connectionBusy else { throw FAError("请先停止当前任务") }
+        var next = configuration; try next.remove(id); try writeConfiguration(next)
+        groupKeys.removeValue(forKey: id)
+        if !isolated { try KeyVault.write("", account: Self.account(id)) }
+    }
+    public func testConnection(group: ModelGroup, key: String) {
+        guard !connectionBusy else { return }
+        guard group.kind == .chat else { return }
+        guard !isolated else { testResult = "界面预览模式不发送网络请求"; return }
+        do { try group.validate() } catch { testResult = safeError(error); return }
+        testing = true; testResult = "正在验证模型与工具调用…"
+        connectionTest = Task {
+            defer { testing = false; connectionTest = nil }
+            do {
+                let client = try modelClient(group: group, apiKey: key)
+                let reply = try await client.complete(history: [["role": "user", "content": "请立即调用 set_plan，content 填写：连接测试。不需要执行其他工作。"]], system: "你在测试模型工具调用能力，请仅调用一次 set_plan。", tools: ToolCatalog.tools(mode: .chat, scope: .documents).filter { $0["function"]["name"].string == "set_plan" })
+                if reply.calls.count == 1, reply.calls[0].name == "set_plan", let args = try? JSONValue(json: reply.calls[0].arguments), !(try args.text("content")).isEmpty {
+                    testResult = "连接成功，工具调用格式有效。可以开始研究。"
+                } else { testResult = "接口已响应，但未返回有效工具调用。普通对话可能可用，深度研究需要支持工具调用的模型。" }
+            } catch is CancellationError { testResult = "测试已停止，连接设置已保留。" }
+            catch { testResult = safeError(error) }
+        }
+    }
+    public func discoverModels(endpoint: String, key: String) async throws -> [String] {
+        guard !isolated else { throw FAError("界面预览模式不发送网络请求，可手动填写模型") }
+        return try await ModelDiscovery.fetch(endpoint: endpoint, key: key)
+    }
+    public func checkCodexRuntime() {
+        guard !session.running, !testing else { return }
+        #if DEBUG
+        let allowOfflineCheck = ProcessInfo.processInfo.arguments.contains("--ui-runtime-testing")
+        #else
+        let allowOfflineCheck = false
+        #endif
+        guard !isolated || allowOfflineCheck else { testResult = "界面预览模式不运行离线自检"; return }
+        testing = true; testResult = "正在检查设备内 Codex，无需 API Key，也不发送模型请求…"
+        connectionTest = Task {
+            defer { testing = false; connectionTest = nil }
+            do {
+                let version = try await EmbeddedCodex.shared.version()
+                testResult = "离线自检通过：\(version)。运行组件可用；填写模型连接后，再测试工具调用。"
+            } catch is CancellationError { testResult = "离线自检已停止，可稍后重新检查。" }
+            catch { testResult = safeError(error) }
+        }
+    }
+    public func stopConnectionTest() {
+        guard testing else { return }
+        testResult = "正在停止测试…"; connectionTest?.cancel()
+    }
+    public func importFiles(_ urls: [URL]) {
+        do {
+            guard !session.running, let workspace = try store?.workspace(session.id) else { return }
+            for url in urls {
+                let granted = url.startAccessingSecurityScopedResource(); defer { if granted { url.stopAccessingSecurityScopedResource() } }
+                let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                guard size <= Workspace.maxBytes else { throw FAError("\(url.lastPathComponent) 超过 1 MB，请拆分后导入") }
+                _ = try workspace.importText(name: url.lastPathComponent, data: Data(contentsOf: url))
+            }
+            persist(); refreshFiles()
+        } catch { refreshFiles(); notice = safeError(error) }
+    }
+    public func fileURL(_ path: String) -> URL? { try? store?.workspace(session.id).resolve(path) }
+    public func readFile(_ path: String) -> String { (try? store?.workspace(session.id).read(path)) ?? "无法读取文件" }
+    public func backgrounded() {
+        persist()
+        stopConnectionTest()
+        #if os(iOS)
+        guard session.running, backgroundID == .invalid else { return }
+        backgroundID = UIApplication.shared.beginBackgroundTask(withName: "保存研究进度") { [weak self] in
+            Task { @MainActor in self?.stop(); self?.endBackground() }
+        }
+        #endif
+    }
+    public func foregrounded() { endBackground() }
+    private func endBackground() {
+        #if os(iOS)
+        if backgroundID != .invalid { UIApplication.shared.endBackgroundTask(backgroundID); backgroundID = .invalid }
+        #endif
+    }
+}

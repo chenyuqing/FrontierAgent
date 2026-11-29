@@ -10,7 +10,7 @@ from pathlib import Path
 import httpx
 
 from frontier_agent.core.tool import tool
-from frontier_agent.infra.config import get_config
+from frontier_agent.infra.config import gateway_user_agent, get_config
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +51,9 @@ async def _call_vision_api(
     headers = {
         "Authorization": f"Bearer {config.effective_vision_api_key}",
         "Content-Type": "application/json",
+        # A gateway that blocks library UAs answers 403 (Cloudflare 1010); see
+        # ``gateway_user_agent``.
+        "User-Agent": gateway_user_agent(),
     }
 
     model = config.effective_vision_model

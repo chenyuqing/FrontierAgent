@@ -4,6 +4,8 @@ llm:
   # OpenAI-compatible endpoint. `${NAME:-default}` uses the environment value or
   # the fallback after `:-` when the variable is unset.
   provider: ${OPENAI_PROVIDER:-openai}
+  protocol: ${OPENAI_PROTOCOL:-chat_completions}
+  effort: ${OPENAI_REASONING_EFFORT:-}
   model: ${OPENAI_MODEL}
   base_url: ${OPENAI_BASE_URL}
   api_key: ${OPENAI_API_KEY}
@@ -19,6 +21,20 @@ llm:
   extra_body:
     top_k: 20
     chat_template_kwargs: {enable_thinking: true, preserve_thinking: true}
+  # Optional failover against a flaky gateway: quota / 5xx / stall failures on
+  # the primary (a Cloudflare ``524`` is a 5xx here) retry on this second leg
+  # instead of ending the run. Set OPENAI_FALLBACK_MODEL plus its URL/KEY in
+  # .env — e.g. OPENAI_FALLBACK_API_KEY=${OPENAI_API_KEY_3} reuses a numbered
+  # slot's key. An empty model disables the wrapper entirely.
+  fallback:
+    provider: ${OPENAI_FALLBACK_PROVIDER:-openai}
+    protocol: ${OPENAI_FALLBACK_PROTOCOL:-chat_completions}
+    effort: ${OPENAI_FALLBACK_REASONING_EFFORT:-}
+    model: ${OPENAI_FALLBACK_MODEL:-}
+    base_url: ${OPENAI_FALLBACK_BASE_URL:-}
+    api_key: ${OPENAI_FALLBACK_API_KEY:-}
+    temperature: 1.0
+    max_tokens: ${OPENAI_MAX_TOKENS:-32768}
 agent:
   # Optional final report pass; false returns the ReAct agent's answer directly.
   reporter: ${REPORTER:-false}
@@ -65,14 +81,15 @@ agent:
   # Ephemeral recovery cache, isolated to the current session.
   compaction_spill: ${COMPACTION_SPILL:-true}
   max_len: ${OPENAI_CONTEXT_WINDOW:-262144}
-  # Hard guard; leave output headroom and let tiered compaction trigger first.
-  max_input_tokens: ${OPENAI_MAX_INPUT_TOKENS:-229376}
+  # Zero derives the input guard from max_len minus the selected output limit.
+  max_input_tokens: ${OPENAI_MAX_INPUT_TOKENS:-0}
   tier1_keep_tool_result: 5
   keep_recent_turns: 5
   # Expose add_task/update_task and maintain their state during the run.
   task_board: true
-  # Explicit tool allowlist; aligned web tools use the current normalized schema.
-  agent_tools: [web_search, web_fetch, bash, grep_search, glob_search, add_task, update_task, read_file, create_file, recover_result]
+  # Ego Lite leads native research; aligned web tools are the fallback.
+  # configure_tui_profile removes ego_browser outside enabled native runs.
+  agent_tools: [ego_browser, web_search, web_fetch, bash, grep_search, glob_search, add_task, update_task, read_file, create_file, recover_result]
   web_search_impl: aligned
   web_fetch_impl: aligned
   # Warn/escalate when one host repeatedly fails within this many network turns.

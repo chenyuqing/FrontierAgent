@@ -62,6 +62,31 @@ _VISION_FIGURE_PROMPT = (
 )
 
 
+def _user_agent() -> str:
+    """User-Agent for outbound calls to user-configured gateways.
+
+    Cloudflare's managed rules answer 403 ``error code: 1010`` to library
+    defaults such as ``Python-urllib/3.x`` and ``python-httpx/x`` — a block
+    that reads as "the endpoint is broken" while the request never reached it.
+    The same ``FRONTIER_AGENT_LLM_USER_AGENT`` override the LLM client honours
+    applies here, with a plain default otherwise.
+
+    Mirrors ``frontier_agent.infra.config.gateway_user_agent``; the reader
+    bundle must stay self-contained (it executes in the sandbox over stdin), so
+    the two-line resolution is duplicated rather than imported.
+    """
+    return _os.environ.get("FRONTIER_AGENT_LLM_USER_AGENT", "").strip() or "frontier-agent/1.0"
+
+
+def _vision_headers(key: str) -> dict:
+    """Headers for the vision call, including the gateway-friendly UA."""
+    return {
+        "Authorization": f"Bearer {key}",
+        "Content-Type": "application/json",
+        "User-Agent": _user_agent(),
+    }
+
+
 def _vision_read(img_bytes: bytes, mime: str = "image/png", question: str | None = None,
                  timeout: int = 120):
     """One image → VLM text. READDOC_VISION_URL unset or a failure → None (the caller
@@ -88,35 +113,45 @@ def _vision_read(img_bytes: bytes, mime: str = "image/png", question: str | None
         {"role": "user", "content": [
             {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b}"}},
             {"type": "text", "text": question or _VISION_PROMPT}]}]}
+    # Attempt order: the thinking-off variant first (see the comment above), then
+    # the plain body twice. A gateway can answer 200 with EMPTY content — a
+    # silent failure that looks like success to the transport — so "empty" is
+    # treated as a soft failure and the next variant is tried; one plain retry
+    # rescues the transient ones (measured: a flaky gateway answered empty once
+    # and fine on the retry). READDOC_VISION_THINK=1 skips the first variant.
+    attempts: list[dict] = []
     if _os.environ.get("READDOC_VISION_THINK", "0") != "1":
-        payload["chat_template_kwargs"] = {"enable_thinking": False}
+        attempts.append({**payload, "chat_template_kwargs": {"enable_thinking": False}})
+    attempts.extend((payload, payload))
     t0 = _t.time()
-    try:
-        req = _ur.Request(base + "/chat/completions", data=_json.dumps(payload).encode("utf-8"),
-                          headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
-        r = _json.loads(_ur.urlopen(req, timeout=timeout).read())
-        out = r["choices"][0]["message"]["content"]
+    last_error = "empty content"
+    for index, body in enumerate(attempts):
+        try:
+            req = _ur.Request(base + "/chat/completions", data=_json.dumps(body).encode("utf-8"),
+                              headers=_vision_headers(key))
+            r = _json.loads(_ur.urlopen(req, timeout=timeout).read())
+            out = r["choices"][0]["message"]["content"]
+        except Exception as exc:
+            last_error = str(exc)
+            _trace({"stage": "vision", "model": model, "bytes": len(img_bytes),
+                    "ms": int((_t.time() - t0) * 1000), "ok": False,
+                    "figure_only": question is not None, "attempt": index,
+                    "error": last_error})
+            continue
+        if out:
+            _trace({"stage": "vision", "model": model, "bytes": len(img_bytes),
+                    "ms": int((_t.time() - t0) * 1000), "ok": True,
+                    "figure_only": question is not None, "attempt": index,
+                    "retry": index > 0})
+            return out
         _trace({"stage": "vision", "model": model, "bytes": len(img_bytes),
-                "ms": int((_t.time() - t0) * 1000), "ok": bool(out),
-                "figure_only": question is not None})
-        return out
-    except Exception as exc:
-        if "chat_template_kwargs" in payload:
-            payload.pop("chat_template_kwargs", None)
-            try:
-                req = _ur.Request(base + "/chat/completions", data=_json.dumps(payload).encode("utf-8"),
-                                  headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
-                r = _json.loads(_ur.urlopen(req, timeout=timeout).read())
-                out = r["choices"][0]["message"]["content"]
-                _trace({"stage": "vision", "model": model, "bytes": len(img_bytes),
-                        "ms": int((_t.time() - t0) * 1000), "ok": bool(out),
-                        "figure_only": question is not None, "retry": True})
-                return out
-            except Exception:
-                pass
-        _trace({"stage": "vision", "model": model, "bytes": len(img_bytes),
-                "ms": int((_t.time() - t0) * 1000), "ok": False, "error": str(exc)})
-        return None
+                "ms": int((_t.time() - t0) * 1000), "ok": False,
+                "figure_only": question is not None, "attempt": index,
+                "error": "empty content"})
+    _trace({"stage": "vision", "model": model, "bytes": len(img_bytes),
+            "ms": int((_t.time() - t0) * 1000), "ok": False, "figure_only": question is not None,
+            "error": f"all {len(attempts)} attempts failed; last: {last_error}"})
+    return None
 
 
 def _ext(path: str) -> str:
@@ -383,6 +418,14 @@ def _classify_read(path: str) -> str:
             vt = None
         if vt:
             return f"<!-- image {name} | read via vision -->\n\n{vt}"
+        if _os.environ.get("READDOC_VISION_URL"):
+            # Configured but the call failed (the endpoint rejected the image,
+            # timed out, ...). Say so — pointing at the variables would send the
+            # user to settings that are already right.
+            return (f"file: {name}\ntype: {mime}\n"
+                    "note: image — vision unavailable (READDOC_VISION_URL is set but the "
+                    "request failed: the endpoint/model rejected the image or timed out; "
+                    "READDOC_TRACE=1 logs the error); not read.")
         return (f"file: {name}\ntype: {mime}\n"
                 "note: image — vision unavailable (set READDOC_VISION_URL/MODEL/KEY); not read.")
     if mime:

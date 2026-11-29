@@ -52,6 +52,8 @@ TOOL_META: dict[str, ToolMeta] = {
     # the model can re-fetch with info_to_extract if needed.
     "web_search": ToolMeta(is_read_only=True, concurrency_safe=True, timeout=30, category="web", result_is_ranked=True),
     "web_fetch": ToolMeta(is_read_only=True, concurrency_safe=True, timeout=60, category="web"),
+    # Arbitrary browser scripts can mutate state. Keep the paginated guide intact.
+    "ego_browser": ToolMeta(is_read_only=False, is_destructive=True, concurrency_safe=False, timeout=130, category="web"),
     "scholar_search": ToolMeta(is_read_only=True, concurrency_safe=True, timeout=30, category="web", result_is_ranked=True),
 
     # File read tools — read-only, concurrent-safe. max_result_chars=0

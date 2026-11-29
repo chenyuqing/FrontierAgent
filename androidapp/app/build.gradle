@@ -1,0 +1,30 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'ai.frontier.mobile'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'ai.frontier.mobile'
+        minSdk 26
+        targetSdk 35
+        versionCode 6
+        versionName '0.5.0'
+        testInstrumentationRunner 'android.test.InstrumentationTestRunner'
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    testOptions { unitTests.returnDefaultValues = true }
+    packagingOptions { jniLibs { useLegacyPackaging true; keepDebugSymbols += ['**/libcodex.so'] } }
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303'
+}

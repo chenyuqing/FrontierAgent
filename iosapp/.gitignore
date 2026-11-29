@@ -1,0 +1,13 @@
+.build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+dist/*.xcarchive/
+dist/*.ipa
+dist/*.app/
+dist/*.xcresult/
+
+.runtime-build/
+Runtime/Slices/
+Runtime/FAIsh.xcframework/
+Sources/FrontierCodex/Resources/Runtime/

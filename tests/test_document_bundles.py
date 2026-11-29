@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import importlib
 import json
+import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -14,7 +16,9 @@ from plugins.tools._create_file import writer_src
 from plugins.tools._doc_reader import reader_src
 
 
-def _run_bundle(source: str, *args: str) -> subprocess.CompletedProcess[str]:
+def _run_bundle(
+    source: str, *args: str, env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, "-", *args],
         input=source,
@@ -22,6 +26,7 @@ def _run_bundle(source: str, *args: str) -> subprocess.CompletedProcess[str]:
         capture_output=True,
         check=True,
         timeout=60,
+        env=env,   # None inherits the test process' environment
     )
 
 
@@ -72,6 +77,170 @@ def test_exec_bundle_reads_pdf_without_external_cli(tmp_path: Path) -> None:
 
     output = _read(pdf)
     assert "PDF" in output or "page" in output.lower()
+
+
+def test_vision_call_sends_a_user_agent_the_gateway_accepts(monkeypatch) -> None:
+    """Cloudflare-fronted gateways answer 403 ``error code: 1010`` to urllib's UA.
+
+    The vision reader is plain ``urllib`` — not the LLM client that applies
+    ``FRONTIER_AGENT_LLM_USER_AGENT`` — so it has to set the header itself, or
+    every image read against such a gateway degrades to "vision unavailable".
+    """
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from plugins.tools._reader_core import _vision_read
+
+    seen: dict[str, str] = {}
+
+    class _Vision(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+        def do_POST(self) -> None:
+            seen["ua"] = self.headers.get("User-Agent", "")
+            length = int(self.headers.get("content-length") or 0)
+            self.rfile.read(length)
+            body = json.dumps({"choices": [{"message": {"content": "read ok"}}]}).encode()
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Vision)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        monkeypatch.setenv("READDOC_VISION_URL", f"http://127.0.0.1:{server.server_port}/v1")
+        monkeypatch.setenv("READDOC_VISION_MODEL", "fake-vision")
+        monkeypatch.setenv("READDOC_VISION_KEY", "k")
+        monkeypatch.delenv("READDOC_VISION_THINK", raising=False)
+
+        # Default: a real UA, never urllib's (which such gateways block).
+        monkeypatch.delenv("FRONTIER_AGENT_LLM_USER_AGENT", raising=False)
+        assert _vision_read(b"\x89PNG\r\n\x1a\n", "image/png") == "read ok"
+        assert seen["ua"] and "urllib" not in seen["ua"].lower()
+
+        # The LLM client's override applies here too.
+        monkeypatch.setenv("FRONTIER_AGENT_LLM_USER_AGENT", "my-gateway-agent/9")
+        assert _vision_read(b"\x89PNG\r\n\x1a\n", "image/png") == "read ok"
+        assert seen["ua"] == "my-gateway-agent/9"
+    finally:
+        server.shutdown()
+
+
+def test_vision_read_retries_when_a_gateway_answers_empty_content(monkeypatch) -> None:
+    """A 200 with EMPTY content is a silent failure, not an answer.
+
+    Measured on a flaky gateway (imagic/kimi-k3): one image read came back with
+    ``content: null``. The reader must treat that as a soft failure and try the
+    next variant instead of reporting "vision unavailable".
+    """
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from plugins.tools._reader_core import _vision_read
+
+    calls: list[int] = []
+
+    class _Flaky(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+        def do_POST(self) -> None:
+            calls.append(1)
+            length = int(self.headers.get("content-length") or 0)
+            self.rfile.read(length)
+            content = None if len(calls) == 1 else "second try text"
+            body = json.dumps({"choices": [{"message": {"content": content}}]}).encode()
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Flaky)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        monkeypatch.setenv("READDOC_VISION_URL", f"http://127.0.0.1:{server.server_port}/v1")
+        monkeypatch.setenv("READDOC_VISION_MODEL", "fake-vision")
+        monkeypatch.setenv("READDOC_VISION_KEY", "k")
+        monkeypatch.delenv("READDOC_VISION_THINK", raising=False)
+
+        assert _vision_read(b"\x89PNG\r\n\x1a\n", "image/png") == "second try text"
+        assert len(calls) == 2
+    finally:
+        server.shutdown()
+
+
+@pytest.mark.skipif(
+    shutil.which("pdftoppm") is None, reason="the fallback renders the page with poppler",
+)
+def test_scanned_pdf_falls_back_to_vision_when_no_ocr_port(tmp_path: Path) -> None:
+    """A scan (no text layer) is read by vision when no OCR port is configured.
+
+    Before this, the page reported "routed to OCR (set READDOC_OCR_URL)" and
+    nothing was read even on a deployment with a working vision model — the
+    only path for scans was an external OCR service.
+    """
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from PIL import Image, ImageDraw
+
+    class _Vision(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *args: object) -> None:  # keep the test output clean
+            pass
+
+        def do_POST(self) -> None:
+            length = int(self.headers.get("content-length") or 0)
+            self.rfile.read(length)
+            body = json.dumps({
+                "choices": [{"message": {"role": "assistant", "content": "VISION_GOT_THE_SCAN"}}],
+            }).encode()
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    scan = tmp_path / "scan.pdf"
+    image = Image.new("RGB", (600, 800), "white")
+    ImageDraw.Draw(image).text((40, 60), "SCAN SENTINEL 42.7", fill="black")
+    image.save(scan, "PDF", resolution=150)  # image-only page: no text layer
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Vision)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        env = {
+            **os.environ,
+            "READDOC_VISION_URL": f"http://127.0.0.1:{server.server_port}/v1",
+            "READDOC_VISION_MODEL": "fake-vision",
+            "READDOC_VISION_KEY": "k",
+        }
+        env.pop("READDOC_OCR_URL", None)
+
+        out = _run_bundle(
+            reader_src(), str(scan), "20000", "-", "0", "image", env=env,
+        ).stdout
+        assert "VISION_GOT_THE_SCAN" in out
+        assert "vision (no OCR port)" in out
+        assert "routed to OCR" not in out
+
+        # Neither service configured → the explicit note survives (unchanged).
+        none = {k: v for k, v in env.items() if not k.startswith("READDOC_VISION")}
+        out_none = _run_bundle(
+            reader_src(), str(scan), "20000", "-", "0", "image", env=none,
+        ).stdout
+        assert "routed to OCR" in out_none
+    finally:
+        server.shutdown()
 
 
 # ``MAX_ARG_STRLEN`` — the kernel's cap on ONE execve argument (32 pages).

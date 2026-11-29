@@ -174,6 +174,10 @@ def load_swarm_profile(
     _inject_provider_creds(resolved)
     if overrides:
         resolved = deep_merge_overrides(resolved, overrides)
+    if inline is None and _PROFILE_ALIASES.get(name, name) == "tui":
+        from workflows._shared.tui_config import configure_tui_profile
+
+        configure_tui_profile(resolved)
     _merge_blacklist_file(resolved)
     return resolved
 

@@ -403,6 +403,23 @@ def _anthropic_effort_kwarg(config: Any, thinking: dict[str, Any] | None) -> str
     return str(getattr(config, "anthropic_effort", "") or "")
 
 
+def _build_default_headers(base_url: str | None) -> dict[str, str]:
+    """Default headers for OpenAI-compatible clients.
+
+    OpenRouter-style proxies get ``HTTP-Referer`` / ``X-Title`` for routing.
+    The ``User-Agent`` override (``FRONTIER_AGENT_LLM_USER_AGENT``) is applied
+    centrally in :class:`~frontier_agent.infra.openai_client.OpenAIClient` so
+    it covers every client regardless of factory.
+    """
+    headers: dict[str, str] = {}
+    if base_url and base_url != "https://api.openai.com/v1":
+        headers.update({
+            "HTTP-Referer": "frontier_agent",
+            "X-Title": "FrontierAgent",
+        })
+    return headers
+
+
 def _create_single_provider(config: FrontierAgentConfig, model_override: str | None = None) -> LLMClient:
     """Create a single LLM instance for the configured provider, optionally overriding the model name."""
     provider = config.llm_provider.lower()
@@ -421,11 +438,9 @@ def _create_single_provider(config: FrontierAgentConfig, model_override: str | N
         )
         # OpenRouter-compatible proxies need these headers for correct routing.
         # Use default_headers so they apply to all internal SDK clients.
-        if config.openai_base_url and config.openai_base_url != "https://api.openai.com/v1":
-            kwargs["default_headers"] = {
-                "HTTP-Referer": "frontier_agent",
-                "X-Title": "FrontierAgent",
-            }
+        default_headers = _build_default_headers(config.openai_base_url)
+        if default_headers:
+            kwargs["default_headers"] = default_headers
         return OpenAIClient(**kwargs)
 
     elif provider == "anthropic":
@@ -600,10 +615,9 @@ def _create_overridden_provider(
         # its own built-in default.
         if resolved_base_url and resolved_base_url != "https://api.openai.com/v1":
             extra_kwargs["base_url"] = resolved_base_url
-            extra_kwargs["default_headers"] = {
-                "HTTP-Referer": "frontier_agent",
-                "X-Title": "FrontierAgent",
-            }
+        default_headers = _build_default_headers(resolved_base_url)
+        if default_headers:
+            extra_kwargs["default_headers"] = default_headers
         return OpenAIClient(
             model=resolved_model,
             api_key=resolved_key,

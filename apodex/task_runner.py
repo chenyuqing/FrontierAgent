@@ -65,9 +65,12 @@ _COMPLETE_TOP_LEVEL_STOPS = frozenset({
 # ``no_tool`` means opposite things on the two paths that reach here, so it is
 # never in the shared set above. The generic coding loop runs with
 # ``no_tool_behavior="stop"``: a turn without tool calls IS how it answers.
-# Workflows run with ``no_tool_behavior="nudge"``, so the same reason means the
-# nudge budget ran out mid-task — which ``agent_bus.fan_in`` also classifies as
-# INCOMPLETE ("agent stopped without producing a final answer").
+# Agent-team sub-agents run ``no_tool_behavior="nudge"``, so for them the same
+# reason means the nudge budget ran out mid-task — which ``agent_bus.fan_in``
+# also classifies as INCOMPLETE ("agent stopped without producing a final
+# answer"). The stateful ReAct node also runs ``stop``; its normal success
+# (``stopped_by="no_tool"``) is accepted via the workflow's
+# ``answer_status="complete"`` in ``_is_complete_run``, not via this set.
 _NO_TOOL_STOP = "no_tool"
 
 # These stops can leave a non-empty ``final_content`` that is known to be
@@ -159,6 +162,24 @@ class TaskRunnerMixin:
         def _workflow_display_messages(
             task: str, steps: list[dict[str, Any]], final: str,
         ) -> list[Message]: ...
+
+    # ── front-end extension points ───────────────────────────────────────
+    # Real class attributes (not the TYPE_CHECKING block above): a front end
+    # that is not a terminal sets these on the session instance. Both default to
+    # inert, so every existing path — line mode, TUI, one-shot — behaves exactly
+    # as before.
+    #
+    # ``bridge_observers`` are appended to the observer list on BOTH task paths:
+    # the generic ``run_agent_loop`` call and the workflow's
+    # ``sdk_extra_observers``. Needed because a ``Renderer``-shaped sink receives
+    # deltas as bare strings, with no way to see the ``attempt_id`` that says
+    # which retry attempt produced them.
+    #
+    # ``bridge_pause_check`` is an async ``() -> bool`` probed by the engine at
+    # each turn boundary, *after* the checkpoint is written — so a stop lands
+    # resumable, with partial work saved, unlike a signal-driven cancel.
+    bridge_observers: tuple[Any, ...] = ()
+    bridge_pause_check: Any = None
 
     def _show_llm_failure(
         self, detail: str = "", reason: str = "", partial: str = "",
@@ -279,7 +300,7 @@ class TaskRunnerMixin:
             rules=self.rules,
         )
         observers = [observer, UsageObserver(self.usage, tools=tools), self.tracer,
-                     *profile.extra_observers(tool_names)]
+                     *profile.extra_observers(tool_names), *self.bridge_observers]
         config = LoopConfig(
             max_turns=self.max_turns,
             role_id=f"{self.mode}_agent",
@@ -338,6 +359,11 @@ class TaskRunnerMixin:
                     "coding_workspace_root": self.cwd,
                     "workspace_root": self.cwd,
                 },
+                # ``None`` in every terminal path; the GUI bridge supplies a
+                # closure so Stop lands at a turn boundary with the checkpoint
+                # already written (the engine probes this *after*
+                # ``on_turn_complete``) instead of losing the turn to a signal.
+                pause_check=self.bridge_pause_check,
             )
         except KeyboardInterrupt:
             status = "interrupted"  # partial output stays in the scrollback
@@ -472,7 +498,13 @@ class TaskRunnerMixin:
         metadata = {
             "profile": workflow_profile,
             "coding_workspace_root": self.cwd,
-            "sdk_extra_observers": [observer, usage_observer, self.tracer],
+            "sdk_extra_observers": [
+                observer, usage_observer, self.tracer, *self.bridge_observers,
+            ],
+            # Read back by ``pause_check_from_state`` in the workflow's node and
+            # forwarded to ``run_agent_loop`` — the documented injection point
+            # for a non-ProcessManager stop signal. ``None`` outside the GUI.
+            "pause_check": self.bridge_pause_check,
             # Stable across workflow executions; ``turn_index`` advances
             # within it. Workflows use this for upstream LLM session affinity.
             "session_id": self.session_id,

@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+
+  <key>CFBundleExecutable</key>
+  <string>FrontierAgentApp</string>
+
+  <key>CFBundleIdentifier</key>
+  <string>ai.apodex.frontieragent.desktop</string>
+
+  <key>CFBundleName</key>
+  <string>FrontierAgent</string>
+
+  <key>CFBundleDisplayName</key>
+  <string>FrontierAgent</string>
+
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+
+  <key>CFBundleShortVersionString</key>
+  <string>0.1.0</string>
+
+  <key>CFBundleVersion</key>
+  <string>1</string>
+
+  <!-- Without the extension. Points at AppIcon.icns in Resources/. -->
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
+
+  <key>LSMinimumSystemVersion</key>
+  <string>14.0</string>
+
+  <!-- Required for a windowed AppKit/SwiftUI app: this is the class the
+       framework instantiates at launch. -->
+  <key>NSPrincipalClass</key>
+  <string>NSApplication</string>
+
+  <!-- Retina rendering. Omitting it makes text soft on every modern display. -->
+  <key>NSHighResolutionCapable</key>
+  <true/>
+
+  <!-- Deliberately NOT set: LSUIElement. Setting it would hide the Dock icon and
+       the menu bar, which also removes the Quit item and breaks ⌘Q. -->
+
+  <!-- The app reads and writes files the agent produces, in folders the user
+       picks through an open panel. -->
+  <key>NSDocumentsFolderUsageDescription</key>
+  <string>FrontierAgent reads project files and writes deliverables to folders you choose.</string>
+
+  <key>NSDesktopFolderUsageDescription</key>
+  <string>FrontierAgent reads project files and writes deliverables to folders you choose.</string>
+
+  <key>NSDownloadsFolderUsageDescription</key>
+  <string>FrontierAgent reads project files and writes deliverables to folders you choose.</string>
+
+  <key>NSAppleEventsUsageDescription</key>
+  <string>FrontierAgent reveals its output folder in Finder.</string>
+
+  <key>NSSupportsAutomaticTermination</key>
+  <false/>
+
+  <!-- A run must not be killed while the agent is mid-turn; teardown is
+       explicit, in applicationWillTerminate. -->
+  <key>NSSupportsSuddenTermination</key>
+  <false/>
+</dict>
+</plist>

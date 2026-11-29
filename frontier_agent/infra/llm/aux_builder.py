@@ -53,13 +53,14 @@ def _resolve_api_key(section: dict[str, Any], provider: str) -> str:
 
 
 def build_aux_llm(section: dict[str, Any]) -> Any:
-    """Construct a chat model for a profile aux LLM section, dispatching
-    on the resolved provider's ``type:`` in ``config/providers.yaml``.
+    """Construct an auxiliary client using an explicit ``protocol`` first,
+    otherwise the provider's ``type:`` in ``config/providers.yaml``.
 
     Aux LLMs (outline / report / decision / synth / summary) don't
     need the main agent's thinking-format mixin — they're called
-    once per window/turn and return JSON or markdown. Two transport
-    shapes:
+    once per window/turn and return JSON or markdown. An explicit ``protocol``
+    supports the same native transports as the task workflow, including
+    Responses. Without it, the legacy provider dispatch supports:
 
     - ``openai_compat`` (default) — ChatOpenAI against an OpenAI-style
       ``/v1/chat/completions`` endpoint.
@@ -92,7 +93,13 @@ def build_aux_llm(section: dict[str, Any]) -> Any:
 
     provider_type = _resolve_provider_type(provider)
     model = str(section.get("model") or "")
-    if provider_type in {"anthropic", "bedrock"}:
+    if section.get("protocol"):
+        from frontier_agent.infra.protocol_client import build_protocol_client
+
+        client = build_protocol_client(section, title="FrontierAgent-Aux")
+        if client is None:
+            client = _build_openai_compat_aux_llm(section, provider)
+    elif provider_type in {"anthropic", "bedrock"}:
         if not _is_claude_model(model):
             raise ValueError(
                 f"provider {provider!r} uses {provider_type!r} transport, "

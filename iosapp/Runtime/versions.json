@@ -1,0 +1,27 @@
+{
+  "ish": {
+    "repository": "https://github.com/OpenMinis/ish-arm64",
+    "commit": "c5c264da19148512167aa493d7bd4e50aae1b74e",
+    "url": "https://api.github.com/repos/OpenMinis/ish-arm64/tarball/c5c264da19148512167aa493d7bd4e50aae1b74e",
+    "sha256": "72277aca0b5466d254acba9c78bf30e6bf5f4da81c9fca37ac11e3be57856808"
+  },
+  "codex": {
+    "version": "0.130.0",
+    "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.130.0-linux-arm64.tgz",
+    "sha256": "3f217260abe83c6f0fd7a83e056cb453537e435c6754cd335ecd935823d8f3de",
+    "release_url": "https://github.com/openai/codex/releases/download/rust-v0.130.0/codex-aarch64-unknown-linux-musl.tar.gz",
+    "release_sha256": "1d7e00f2c22c3016b5bcb71c61010947b022a90e2901bc6baafe82256492c767",
+    "binary_sha256": "9ad3a08438a8c849a9c391a896526c3f973240c3c568c2341a32b95416429c87",
+    "member": "package/vendor/aarch64-unknown-linux-musl/codex/codex"
+  },
+  "alpine": {
+    "version": "3.21.3",
+    "url": "https://dl-cdn.alpinelinux.org/alpine/v3.21/releases/aarch64/alpine-minirootfs-3.21.3-aarch64.tar.gz",
+    "sha256": "ead8a4b37867bd19e7417dd078748e2312c0aea364403d96758d63ea8ff261ea"
+  },
+  "build_tools": {
+    "meson": "1.11.2",
+    "ninja": "1.13.2",
+    "ziglang": "0.17.1"
+  }
+}

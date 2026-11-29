@@ -4,6 +4,8 @@
 llm:
   # OpenAI-compatible endpoint used by the coordinator and sub-agents.
   provider: ${OPENAI_PROVIDER:-openai}
+  protocol: ${OPENAI_PROTOCOL:-chat_completions}
+  effort: ${OPENAI_REASONING_EFFORT:-}
   model: ${OPENAI_MODEL}
   base_url: ${OPENAI_BASE_URL}
   api_key: ${OPENAI_API_KEY}
@@ -19,10 +21,26 @@ llm:
   extra_body:
     top_k: 20
     chat_template_kwargs: {enable_thinking: true, preserve_thinking: true}
+  # Optional failover against a flaky gateway: quota / 5xx / stall failures on
+  # the primary (a Cloudflare ``524`` is a 5xx here) retry on this second leg
+  # instead of ending the run. Set OPENAI_FALLBACK_MODEL plus its URL/KEY in
+  # .env — e.g. OPENAI_FALLBACK_API_KEY=${OPENAI_API_KEY_3} reuses a numbered
+  # slot's key. An empty model disables the wrapper entirely.
+  fallback:
+    provider: ${OPENAI_FALLBACK_PROVIDER:-openai}
+    protocol: ${OPENAI_FALLBACK_PROTOCOL:-chat_completions}
+    effort: ${OPENAI_FALLBACK_REASONING_EFFORT:-}
+    model: ${OPENAI_FALLBACK_MODEL:-}
+    base_url: ${OPENAI_FALLBACK_BASE_URL:-}
+    api_key: ${OPENAI_FALLBACK_API_KEY:-}
+    temperature: 1.0
+    max_tokens: ${OPENAI_MAX_TOKENS:-32768}
 
 report_llm:
   # Separate, deterministic model settings for the optional final report pass.
   provider: ${OPENAI_PROVIDER:-openai}
+  protocol: ${OPENAI_PROTOCOL:-chat_completions}
+  effort: ${OPENAI_REASONING_EFFORT:-}
   model: ${OPENAI_MODEL}
   base_url: ${OPENAI_BASE_URL}
   api_key: ${OPENAI_API_KEY}
@@ -79,20 +97,21 @@ agent:
   # Ephemeral recovery cache, isolated to the current session.
   compaction_spill: ${COMPACTION_SPILL:-true}
   max_len: ${OPENAI_CONTEXT_WINDOW:-262144}
-  # Input guard; leave space for OPENAI_MAX_TOKENS and let compaction trigger first.
-  max_input_tokens: ${OPENAI_MAX_INPUT_TOKENS:-229376}
+  # Zero derives the input guard from max_len minus the selected output limit.
+  max_input_tokens: ${OPENAI_MAX_INPUT_TOKENS:-0}
   tier1_keep_tool_result: 5
   keep_recent_turns: 5
   # Adds the most thorough coordinator strategy prompt.
   team_effort: max
   # The interactive profile executes immediately rather than using a planning phase.
   planning_mode: false
-  # Select legacy web implementations for both coordinator and sub-agents.
+  # Select legacy fallback web implementations for coordinator and sub-agents.
   web_search_impl: original
   web_fetch_impl: original
-  # Explicit tool allowlists for the coordinator and each sub-agent.
+  # The coordinator delegates Ego Lite to one browser researcher at a time.
+  # configure_tui_profile removes ego_browser outside enabled native runs.
   main_agent_tools: [create_subagent, assign_task, collect_reports, stop_subagent, add_task, update_task, grep_search, glob_search]
-  sub_agent_tools: [web_search, web_fetch, submit_report, bash, download_file, grep_search, glob_search, read_file, create_file, recover_result]
+  sub_agent_tools: [ego_browser, web_search, web_fetch, submit_report, bash, download_file, grep_search, glob_search, read_file, create_file, recover_result]
   # Warn/escalate when one host repeatedly fails within this many network turns.
   sub_stuck_target_hint_after: 5
   sub_stuck_target_escalate_after: 8

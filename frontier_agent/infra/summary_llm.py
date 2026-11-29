@@ -8,7 +8,7 @@ from typing import Any
 
 import httpx
 
-from frontier_agent.infra.config import get_config
+from frontier_agent.infra.config import gateway_user_agent, get_config
 from frontier_agent.infra.session_context import (
     coerce_extra_headers,
     fold_extra_headers,
@@ -305,7 +305,7 @@ async def _summarize_one(
     prompt = _EXTRACT_INFO_PROMPT.format(focus=focus, content=content)
     payload = _build_payload(model, prompt)
 
-    headers = {"Content-Type": "application/json"}
+    headers = {"Content-Type": "application/json", "User-Agent": gateway_user_agent()}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
     # Provider-declared headers (e.g. aliyun X-DashScope-DataInspection)

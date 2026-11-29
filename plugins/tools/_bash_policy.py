@@ -862,6 +862,10 @@ _ALLOWED_BINARIES = frozenset({
     # Prefer the bounded download_file tool for documents; direct clients stay
     # available for APIs and compatibility with existing research skills.
     "curl", "wget", "aria2c",
+    # monid: user-installed free web-search gateway CLI (discover/inspect/run).
+    # Same class as curl/wget — a retrieval client the agent uses for search
+    # when the built-in web_search tool has no Serper key.
+    "monid",
     # dir/file mutation (contained to /workspace,/outputs,/tmp by the sandbox)
     "mkdir", "rmdir", "cp", "mv", "touch", "ln", "rm", "chmod", "split",
     "install", "truncate",

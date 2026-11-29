@@ -194,6 +194,14 @@ async def read_file(path: str, start_line: int = 0, end_line: int = 0) -> str:
         name = os.path.basename(target)
         if vt:
             return f"<!-- image {name} | read via vision -->\n\n{vt}"
+        if os.environ.get("READDOC_VISION_URL"):
+            # Configured but the call failed (the endpoint rejected the image,
+            # timed out, ...). Say so — pointing at the variables would send the
+            # user to settings that are already right.
+            return (f"file: {name}\ntype: {mime}\n"
+                    "note: image — vision unavailable (READDOC_VISION_URL is set but the "
+                    "request failed: the endpoint/model rejected the image or timed out; "
+                    "READDOC_TRACE=1 logs the error); not read.")
         return (f"file: {name}\ntype: {mime}\n"
                 "note: image — vision unavailable (set READDOC_VISION_URL/MODEL/KEY); not read.")
 

@@ -9,6 +9,7 @@ apodex's "continue refining" behaviour.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import os
 import threading
@@ -21,7 +22,7 @@ from apodex.config import (
     format_preflight_errors,
     format_runtime_config_status,
 )
-from apodex.llm import build_llm
+from apodex.llm import build_llm, publish_model_overrides
 from apodex.middleware import (
     _SKILLS_DIR as _SKILLS_DIR,
 )
@@ -149,11 +150,18 @@ class TerminalSession(TaskRunnerMixin):
         self._env_section = environment_section(cwd, cfg.model)
         self._compact_retried = False  # one compact-and-resume per task
         self._build_llm()
-        # Models the active profile offers for /model selection (default first).
+        # Models the active profile offers for /model selection (default first),
+        # plus each name's resolved endpoint so a switch can move providers too.
         try:
-            self.models = list(get_profile(self.mode).models)
+            profile = get_profile(self.mode)
+            self.models = list(profile.models)
+            self.model_choices = dict(profile.model_choices)
         except Exception:
             self.models = [self.cfg.model]
+            self.model_choices = {}
+        # What the picker marks as current: a ``provider:model`` entry name when
+        # the active model came from one, else the wire id.
+        self.model_label = self.cfg.model
         self.history: list[Message] = []  # native dict messages, across tasks
         # Kept separately from compacted model context so /resume can restore
         # the complete visible conversation and tool protocol.
@@ -310,6 +318,30 @@ class TerminalSession(TaskRunnerMixin):
         except Exception:
             skills = []
         self.llm = _wrap_skills_llm(llm, skills) if skills else llm
+
+    def _model_display(self, name: str) -> str:
+        """``provider -> model`` for the picker and ``/model`` listing.
+
+        Falls back to the raw name for an off-list id the user typed, which
+        has no resolved endpoint to name.
+        """
+        choice = self.model_choices.get(name)
+        return choice.display if choice is not None else name
+
+    def _model_list_line(self, index: int, name: str) -> str:
+        """One ``/model`` listing row.
+
+        When the selectable name differs from the model id — a registry entry
+        (``deepseek:chat``) or a duplicate disambiguated to ``model@host`` —
+        the row also prints the name to type.
+        """
+        choice = self.model_choices.get(name)
+        line = f"  {index}. {self._model_display(name)}"
+        if choice is not None and choice.name != choice.model:
+            line += f"  [{name}]"
+        if name == self.model_label:
+            line += "  (current)"
+        return line
 
     @staticmethod
     def _activate_session_outputs(
@@ -630,6 +662,10 @@ class TerminalSession(TaskRunnerMixin):
                     "mode": self.mode,
                     "cwd": self.cwd,
                     "model": self.cfg.model,
+                    # The picker entry that produced ``model`` (a
+                    # ``provider:model`` choice name, when one was used), so a
+                    # resume restores that choice's endpoint, not just the id.
+                    "model_label": self.model_label,
                     # Native messages are plain OpenAI-wire dicts — already
                     # JSON-serializable, so they round-trip verbatim (no
                     # langchain messages_to_dict / messages_from_dict needed).
@@ -725,7 +761,6 @@ class TerminalSession(TaskRunnerMixin):
 
     def switch_session(self, state: dict, *, fallback_id: str = "") -> None:
         """Switch a running UI to a persisted session checkpoint."""
-        import dataclasses
 
         from apodex.env import environment_section
         from apodex.trace import TraceObserver, default_trace_path
@@ -740,9 +775,21 @@ class TerminalSession(TaskRunnerMixin):
 
         profile = get_profile(target_mode)
         cfg = dataclasses.replace(profile.model_config)
-        saved_model = str(state.get("model") or "").strip()
-        if saved_model:
-            cfg.model = saved_model
+        # A checkpoint that ran a ``provider:model`` choice stores its label;
+        # resolving it restores the endpoint the model actually served from.
+        label = str(state.get("model_label") or "").strip()
+        choice = profile.model_choices.get(label) if label else None
+        if choice is not None and choice.switchable:
+            cfg.model = choice.model
+            cfg.base_url = choice.base_url
+            cfg.api_key = choice.api_key
+            cfg.protocol = choice.protocol
+            cfg.reasoning_effort = choice.reasoning_effort
+        else:
+            choice = None
+            saved_model = str(state.get("model") or "").strip()
+            if saved_model:
+                cfg.model = saved_model
         status = profile.runtime_config(cfg, mode=target_mode)
         if not status.ok:
             raise ValueError(format_preflight_errors(status))
@@ -767,6 +814,13 @@ class TerminalSession(TaskRunnerMixin):
         self.mode = target_mode
         self.cfg = cfg
         self.models = list(profile.models)
+        self.model_choices = dict(profile.model_choices)
+        self.model_label = label if choice is not None else cfg.model
+        # The workflows render their LLM block from the environment per task.
+        publish_model_overrides(
+            cfg, provider=choice.provider if choice is not None else profile.provider,
+            endpoint=True,
+        )
         self.session_id = session_id
         self._authorize_workspace(self.cwd)
         self._env_section = env_section
@@ -829,8 +883,6 @@ class TerminalSession(TaskRunnerMixin):
             elif arg not in terminal_mode_names():
                 self.r.error(f"unknown mode {arg!r}; available: {', '.join(terminal_mode_names())}")
             else:
-                import dataclasses
-
                 from apodex.env import environment_section
                 from apodex.todo import clear_todos
                 # The profile carries its own model list — adopt its default
@@ -858,9 +910,18 @@ class TerminalSession(TaskRunnerMixin):
                 clear_todos()
                 self.cfg = new_cfg
                 self.models = list(new_profile.models)
+                self.model_choices = dict(new_profile.model_choices)
+                self.model_label = self.cfg.model
                 self.r.set_usage(self.usage, self.cfg.context_window)
                 self._env_section = new_env_section
                 self.llm = new_llm
+                # A mode switch adopts the new profile's default model *and its
+                # endpoint* (a previous /model may have moved it to another
+                # provider); the workflows render both from the environment per
+                # task, so both have to be republished.
+                publish_model_overrides(
+                    self.cfg, provider=new_profile.provider, endpoint=True,
+                )
                 self.r.note(f"mode → {arg} (model {self.cfg.model}, context reset)")
                 for warning in status.warnings:
                     self.r.note(f"warning: {warning.message}")
@@ -1033,33 +1094,60 @@ class TerminalSession(TaskRunnerMixin):
             if not arg:
                 if models:
                     lines = "\n".join(
-                        f"  {i}. {m}" + ("  (current)" if m == self.cfg.model else "")
+                        self._model_list_line(i, m)
                         for i, m in enumerate(models, 1)
                     )
                     self.r.note(
-                        f"model = {self.cfg.model}\n"
+                        f"model = {self._model_display(self.model_label)}\n"
                         f"available (profile '{self.mode}'):\n{lines}\n"
                         f"switch with /model <name|number>"
                     )
                 else:
-                    self.r.note(f"model = {self.cfg.model}")
+                    self.r.note(f"model = {self._model_display(self.model_label)}")
             else:
                 # Accept a 1-based index into the profile list, a listed name, or
                 # any free-form model id (with a note that it's off-list).
                 target = arg
                 if arg.isdigit() and 1 <= int(arg) <= len(models):
                     target = models[int(arg) - 1]
-                try:
-                    from apodex.env import environment_section
-                    self.cfg.model = target
-                    self._build_llm()
-                    self._env_section = environment_section(self.cwd, self.cfg.model)
-                    note = f"model → {target}"
-                    if models and target not in models:
-                        note += " (not in the profile's list)"
-                    self.r.note(note)
-                except Exception as exc:
-                    self.r.error(f"model switch failed: {exc}")
+                choice = self.model_choices.get(target)
+                if choice is not None and not choice.switchable:
+                    self.r.error(f"cannot switch to {target!r}: {choice.reason}")
+                else:
+                    previous_cfg, previous_llm = dataclasses.replace(self.cfg), self.llm
+                    try:
+                        from apodex.env import environment_section
+                        if choice is not None:
+                            # A listed entry carries its own endpoint, so the
+                            # switch moves the base URL and key with the model.
+                            self.cfg.model = choice.model
+                            self.cfg.base_url = choice.base_url
+                            self.cfg.api_key = choice.api_key
+                            self.cfg.protocol = choice.protocol
+                            self.cfg.reasoning_effort = choice.reasoning_effort
+                        else:
+                            self.cfg.model = target
+                        self._build_llm()
+                        # The native workflows re-render their profile YAML
+                        # (``${OPENAI_MODEL}`` / ``${OPENAI_BASE_URL}`` …) at the
+                        # start of every task, so a switch that only reached
+                        # ``self.cfg`` would still run the old model. Republish
+                        # it the same way the CLI does for ``--model``.
+                        if choice is not None:
+                            publish_model_overrides(
+                                self.cfg, provider=choice.provider, endpoint=True,
+                            )
+                        else:
+                            publish_model_overrides(self.cfg)
+                        self.model_label = target
+                        self._env_section = environment_section(self.cwd, self.cfg.model)
+                        note = f"model → {target}"
+                        if models and target not in models:
+                            note += " (not in the profile's list)"
+                        self.r.note(note)
+                    except Exception as exc:
+                        self.cfg, self.llm = previous_cfg, previous_llm
+                        self.r.error(f"model switch failed: {exc}")
         elif cmd == "/compact":
             if not self.history:
                 self.r.note("nothing to compact (no conversation yet)")

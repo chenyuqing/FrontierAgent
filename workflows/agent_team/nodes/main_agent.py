@@ -99,6 +99,7 @@ from plugins.tools.task_board import (
     render_board,
     start_planning,
 )
+from workflows._shared.browser_preference import render_browser_preference
 from workflows.agent_team.citation_url_repair import repair_citation_urls
 from workflows.agent_team.identity import (
     MAIN_AGENT_ID,
@@ -161,7 +162,37 @@ _TEAM_FINALIZATION_MESSAGE = (
 )
 
 # Module-level LLM cache — one client per profile name, shared across tasks.
-_llm_cache: dict[str, tuple[dict[str, Any], Any, ModelProfile | None]] = {}
+# The key also carries the model-relevant environment fingerprint (see
+# ``_llm_env_fingerprint``), so a live ``/model`` or ``/mode`` switch — which
+# republishes ``OPENAI_MODEL`` and friends — builds a client for the new model
+# instead of replaying the one built for the previous model.
+_llm_cache: dict[tuple[str, ...], tuple[dict[str, Any], Any, ModelProfile | None]] = {}
+
+# The environment the workflow profile interpolates for its LLM (``llm:`` and
+# ``report_llm:`` both reference these).
+_LLM_ENV_VARS = (
+    "FRONTIER_AGENT_CODEX_HOME",
+    "FRONTIER_AGENT_CODEX_BIN",
+    "OPENAI_PROVIDER",
+    "OPENAI_MODEL",
+    "OPENAI_BASE_URL",
+    "OPENAI_API_KEY",
+    "OPENAI_MAX_TOKENS",
+    "OPENAI_PROTOCOL",
+    "OPENAI_REASONING_EFFORT",
+    "OPENAI_CONTEXT_WINDOW",
+    "OPENAI_MAX_INPUT_TOKENS",
+    "OPENAI_FALLBACK_PROVIDER",
+    "OPENAI_FALLBACK_PROTOCOL",
+    "OPENAI_FALLBACK_REASONING_EFFORT",
+    "OPENAI_FALLBACK_MODEL",
+    "OPENAI_FALLBACK_BASE_URL",
+    "OPENAI_FALLBACK_API_KEY",
+)
+
+
+def _llm_env_fingerprint() -> tuple[str, ...]:
+    return tuple(os.environ.get(name, "") for name in _LLM_ENV_VARS)
 
 
 # Wall-clock arithmetic lives in the shared finalization component; these
@@ -242,13 +273,14 @@ def _resolve_llm_and_profile(
 
     ``profile_overrides`` (deep-merged ``Request.config``) and ``profile_inline``
     (a whole profile shipped in the request) both make the effective config
-    per-CALLER, so when either is present the cache is bypassed: the cache key is
-    just the profile name, and a cached entry would otherwise be shared across
-    callers with different overrides.
+    per-CALLER, so when either is present the cache is bypassed: the cache key
+    would otherwise be shared across callers with different overrides. With
+    neither, the key is the profile name plus the model-relevant environment
+    fingerprint, so a live ``/model`` switch rebuilds rather than replays.
     """
     if profile_name or profile_inline:
         bypass_cache = bool(profile_overrides) or profile_inline is not None
-        cache_key = profile_name or "__inline__"
+        cache_key = (profile_name or "__inline__", *_llm_env_fingerprint())
         if bypass_cache or cache_key not in _llm_cache:
             from workflows.agent_team.profile import (
                 build_swarm_model_profile,
@@ -1164,6 +1196,12 @@ async def main_agent_node(
         sandbox_mode=sandbox_mode,
         tool_names=sub_agent_tool_names,
     )
+    main_browser_note = render_browser_preference(
+        sandbox_mode=sandbox_mode, tool_names=sub_agent_tool_names, audience="coordinator",
+    )
+    sub_browser_note = render_browser_preference(
+        sandbox_mode=sandbox_mode, tool_names=sub_agent_tool_names,
+    )
     mcp_tool_names = _dedupe_tool_names(metadata.get("sdk_mcp_tool_names") or [])
     if not mcp_tool_names:
         mcp_tool_names = [name for name in tool_names if name.startswith("mcp_")]
@@ -1196,6 +1234,7 @@ async def main_agent_node(
             p = f"{p}\n\n{_prompt_addendum}"
         if fs_enabled:
             p = f"{p}{main_fs_note}"
+        p += main_browser_note
         return f"{p}{render_team_effort(agent_cfg.get('team_effort', 'max'))}"
 
     event_store = registry.get_optional(EventStore)
@@ -1324,6 +1363,7 @@ async def main_agent_node(
         sub_prompt_suffix=(
             (sub_fs_note if fs_enabled else "")
             + sub_document_toolchain_note
+            + sub_browser_note
         ),
         sub_agent_llm=sub_agent_llm if profile_name else None,
         llm_max_tokens=llm_max_tokens,

@@ -17,7 +17,7 @@ _NO_WEB = os.environ.get("REACT_NO_WEB", "").lower() in (
 
 # The tools a closed-book run must not bind, named once so the role pool and
 # the profile-override path in nodes/main_agent.py cannot disagree.
-WEB_TOOL_NAMES = frozenset({"web_search", "web_fetch", "download_file"})
+WEB_TOOL_NAMES = frozenset({"web_search", "web_fetch", "download_file", "ego_browser"})
 
 # ``recover_result`` is deliberately outside the web gate: it reads this run's
 # own transcript, so a closed-book run keeps it.

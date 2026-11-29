@@ -1,0 +1,22 @@
+FrontierAgent — community desktop and mobile development
+
+This project is derived from ApodexAI/FrontierAgent:
+https://github.com/ApodexAI/FrontierAgent
+
+Copyright and attribution notices in upstream files remain with their original
+authors. The upstream Apache License 2.0 is retained in LICENSE.
+
+Local additions and modifications maintained by chenyuqing include native
+Android, iOS and macOS clients, Codex CLI integration, browser preference,
+model configuration, mobile research workflows and associated tests/docs.
+See DEVLOG.md and docs/MODIFICATIONS.md for dates, scope and provenance.
+This is a community derivative, not an official ApodexAI mobile release.
+
+New project-owned source is provided under Apache-2.0, except files carrying
+a different license. Third-party code, runtime resources and datasets retain
+their own licenses. In particular, the iOS runtime includes GPL components;
+LICENSE alone does not describe all requirements for a combined app binary.
+See THIRD_PARTY_NOTICES.md and iosapp/Runtime/Notices/.
+
+The dog icon was supplied by the project maintainer for this application;
+upstream logos and trademarks remain associated with their respective owners.

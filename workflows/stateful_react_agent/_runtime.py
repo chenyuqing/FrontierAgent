@@ -6,6 +6,7 @@ import asyncio
 import logging
 import os
 import re
+import shutil
 from typing import ClassVar
 
 from frontier_agent.components.finalization import (
@@ -29,6 +30,7 @@ from plugins.tools.bash import BASH_STDERR_SEPARATOR
 from plugins.tools.document_node_toolchain import (
     render_document_node_toolchain_note,
 )
+from workflows._shared.browser_preference import render_browser_preference
 from workflows.stateful_react_agent.prompts import get_summarize_prompt
 
 logger = logging.getLogger(__name__)
@@ -65,6 +67,72 @@ CHART_NOTE = (
     "`get_window_extent()` against `get_clip_box()` and fail loudly if anything "
     "falls outside its clip box. Do not rely on looking at the image — "
     "clipped white text on a white background is invisible."
+)
+
+# Web-search last-resort via the monid CLI. Priority (set by the user on
+# 2026-09-15): Fathom first (see FATHOM_NOTE), then the built-in
+# web_search/web_fetch, and monid only fills the gap when those are unavailable
+# or return nothing useful. Injected only when the ``monid`` CLI is on PATH (see
+# render_system_prompt_notes), so removing the CLI silently disables this note.
+# monid calls spend a paid per-call balance — never route a request to it that
+# a higher-priority tool already covers.
+MONID_NOTE = (
+    "\n\nWEB SEARCH LAST RESORT (monid CLI): prefer Fathom search first, then "
+    "the built-in web_search tool (a Serper key is configured); use `monid` via "
+    "the bash tool only when both are unavailable or return nothing useful. "
+    "web_fetch is for page fetching. Workflow: (1) find an endpoint with "
+    "`NO_COLOR=1 monid discover -q \"<what you need>\"`; (2) read its schema with "
+    "`monid inspect -p <provider> -e <endpoint>`; (3) call it with "
+    "`monid run -p <provider> -e <endpoint> -i '<body json>' --wait`. Prefer the "
+    "free TinyFish search endpoint ($0/call). Surface any cost-relevant detail "
+    "back to the user."
+)
+
+# Figure output format. The model writes the plotting code itself, so the
+# format is a prompt directive, not a tool default — and it has to ride in the
+# prompt for the same reason as CHART_NOTE (no SkillInjectionMiddleware here).
+# ``FRONTIER_AGENT_FIGURE_FORMAT=svg`` asks for vector output; anything else
+# (or unset) leaves the raster default untouched.
+FIGURE_FORMAT_ENV = "FRONTIER_AGENT_FIGURE_FORMAT"
+
+FIGURE_FORMAT_SVG_NOTE = (
+    "\n\nFIGURE FORMAT: save every chart/figure as SVG (`.svg`) unless the task "
+    "explicitly demands another format — vector output stays sharp at any zoom "
+    "or print size, which is what this user wants by default. matplotlib: "
+    "`fig.savefig('<path>.svg', bbox_inches='tight')` needs no extra packages; "
+    "plotly needs kaleido for a static file (`python -m pip install -q kaleido`), "
+    "so prefer matplotlib when the format matters. Keep raster output only for "
+    "content SVG cannot hold (photos, screenshots). Name the file `.svg` and "
+    "reference it (e.g. `/outputs/chart.svg`) exactly as you would a PNG."
+)
+
+
+def figure_format_note() -> str:
+    """The figure-format directive, or "" when the raster default is wanted."""
+    if os.environ.get(FIGURE_FORMAT_ENV, "").strip().lower() == "svg":
+        return FIGURE_FORMAT_SVG_NOTE
+    return ""
+
+
+# Web-search PRIORITY via Fathom Search's REST API (multi-engine SERP + page
+# extract). Injected only when FATHOM_API_KEY is set (see
+# render_system_prompt_notes). The agent calls it with curl; the key rides the
+# environment. Per the user (2026-09-15): Fathom is the preferred search tool —
+# use it before the built-in web_search; monid is the last-resort fallback.
+FATHOM_NOTE = (
+    "\n\nWEB SEARCH PRIORITY (Fathom Search REST): Fathom is a "
+    "multi-engine search + free page-extract service, callable via curl, and is "
+    "your PREFERRED search tool — reach for it before the built-in web_search. "
+    "Use it "
+    "for multi-engine results or clean Markdown extraction; web_search is the "
+    "backup and monid the last resort. Single-engine search: "
+    "`curl -sS -H \"X-API-KEY: $FATHOM_API_KEY\" "
+    "\"https://fathomsearch.xyz/search?text=<query>&format=json\"`. "
+    "Multi-engine merge: `https://fathomsearch.xyz/mega/search?engines=bing,"
+    "google&text=<query>`. Page body to Markdown (free): "
+    "`https://fathomsearch.xyz/extract?url=<url>`. Check quota with "
+    "`https://fathomsearch.xyz/me`. Fathom search spends a paid credit per call, "
+    "so surface any cost-relevant detail to the user."
 )
 
 # Everything appended to the system prompt once the filesystem tools are live:
@@ -107,7 +175,16 @@ def render_system_prompt_notes(
                 "for clones, downloads, drafts, generated probes, and other "
                 "run-private intermediate files."
             )
-    return filesystem_note + CHART_NOTE + render_document_node_toolchain_note(
+    notes = filesystem_note + CHART_NOTE + figure_format_note()
+    browser_note = render_browser_preference(sandbox_mode=sandbox_mode, tool_names=tool_names)
+    if browser_note:
+        notes += browser_note
+    else:
+        if shutil.which("monid"):
+            notes += MONID_NOTE
+        if os.environ.get("FATHOM_API_KEY", "").strip():
+            notes += FATHOM_NOTE
+    return notes + render_document_node_toolchain_note(
         sandbox_mode=sandbox_mode,
         tool_names=tool_names,
     )
@@ -529,7 +606,7 @@ class ReactToolResultPostProcessor(ToolResultPostProcessor):
     # recovery contract. A second head-only cut would either drop that footer
     # or create a silent gap before the next offset.
     _PASS_THROUGH = frozenset({
-        "read_file", "web_fetch", "web_search",
+        "read_file", "web_fetch", "web_search", "ego_browser",
         # Paginates itself and its trailing offset IS the recovery contract —
         # the same reason read_file is whitelisted. Head-capping it would cut the
         # continuation pointer off the content the call exists to fetch back, so

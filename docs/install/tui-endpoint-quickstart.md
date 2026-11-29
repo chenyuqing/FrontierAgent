@@ -180,7 +180,10 @@ endpoint tokens.
 | `/exit` | Exit the TUI |
 
 Writes show a diff and request approval by default. Do not add `--yes` on your
-first run. Native mode is not an operating-system sandbox: approved commands
+first run. (`--yes` is the TUI's only approval switch; the finer-grained
+`--permission-mode ask|auto|bypass` currently applies to the
+`--output-format jsonl` bridge used by the macOS client.)
+Native mode is not an operating-system sandbox: approved commands
 run with the permissions of your current macOS or Linux user. Select `--docker`
 explicitly when you want a container isolation boundary.
 

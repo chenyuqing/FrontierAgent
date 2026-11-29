@@ -88,6 +88,20 @@ cp .env.example .env
 #   OPENAI_API_KEY=...
 #   OPENAI_BASE_URL=https://api.openai.com/v1
 #   OPENAI_MODEL=gpt-4o
+#   # optional: more providers, each a numbered triple — switch with /model:
+#   OPENAI_MODEL_2=glm-5.3-flash,glm-5.3   # comma-list = several models, one provider
+#   OPENAI_BASE_URL_2=https://hub.linux.do/v1
+#   OPENAI_API_KEY_2=...
+#   # optional: more models on the same endpoint:
+#   OPENAI_MODELS=gpt-5-mini,o4-mini
+#   # optional failover — a 524/5xx/stall on the primary retries on this leg
+#   # instead of ending the run mid-task (key defaults to OPENAI_API_KEY):
+#   OPENAI_FALLBACK_MODEL=glm-5.3-flash
+#   OPENAI_FALLBACK_BASE_URL=https://hub.linux.do/v1
+#   OPENAI_FALLBACK_API_KEY=${OPENAI_API_KEY_2}
+#   # optional: charts default to SVG instead of PNG:
+#   FRONTIER_AGENT_FIGURE_FORMAT=svg
+# research mode additionally wants SERPER_API_KEY / JINA_API_KEY.
 # For keyless Parallel search set WEB_SEARCH_PROVIDER=parallel; it returns up
 # to 10 results per query. Serper remains the default and uses SERPER_API_KEY.
 # Page fetch uses JINA_API_KEY.
@@ -103,6 +117,9 @@ frontier-agent --cwd /repo -p "explain src/foo.py"
 
 # Auto-approve every tool call (batch / trusted use)
 frontier-agent --cwd /repo --yes "add a --verbose flag to the CLI"
+
+# Stream events for a native front end, confirming each risky action
+frontier-agent --cwd /repo --output-format jsonl --permission-mode ask
 
 # Resume (the session id is printed at startup and by /log)
 frontier-agent --resume 20260804-153000-coding-ab12
@@ -175,11 +192,13 @@ by the current task, and native Python installs land in
 | `task` (positional) | the task; omit it for the interactive REPL |
 | `--mode react\|agent_team` | workflow mode (default `react`) |
 | `--resume [id]` | list saved sessions without an id; restore history, changes, mode and working directory with one |
-| `--model` | model id (defaults to `$OPENAI_MODEL` / `$APODEX_MODEL`) |
+| `--model` | model id, or a `provider:model` choice from `$OPENAI_MODELS` (accepts the same names as `/model`); defaults to `$OPENAI_MODEL` / `$APODEX_MODEL` |
 | `--cwd` | working directory the agent operates in |
 | `--input PATH` | attach a file or directory as a read-only session input; repeatable |
 | `--max-turns` / `--max-tokens` | turns per task (50) / output tokens per call (8192) |
 | `-y, --yes` | auto-approve every tool call |
+| `--permission-mode ask\|auto\|bypass` | how much gets confirmed (default `ask`); overrides `-y`. Currently applies to `--output-format jsonl` — see [Safety](#safety) |
+| `--output-format text\|jsonl` | `text` (default) for humans; `jsonl` streams machine-readable events on stdout and reads commands on stdin, for a native front end |
 | `-p, --print` | one-shot: run, print, exit |
 | `--plan` | plan mode: investigate and propose first; edits locked until approved |
 | `--docker` | run the whole CLI in a container (implied on macOS) |
@@ -287,7 +306,13 @@ terminal actually painting the pixels. `TERM=dumb` is still honoured as-is.
 
 ## Slash commands
 
-`/help` · `/mode <name>` · `/model <name>` · `/config` (safe local settings) ·
+`/help` · `/mode <name>` · `/model <name|number>` (switch model; bare `/model`
+opens the picker. Entries are listed as `provider -> model` — `$OPENAI_MODEL` +
+`$OPENAI_MODELS` plus every numbered `OPENAI_MODEL_<n>` triple in `.env`. A
+numbered slot or a `provider:model` entry carries its own base URL and key, so
+switching moves the endpoint too; a model id that exists on two endpoints is
+selectable under a `model@host` alias) ·
+`/config` (safe local settings) ·
 `/cwd [<path>]` · `/new` (save and start fresh) · `/fork` (branch the current
 context) · `/sessions` · `/rename <name>` · `/clear` (context and plan) ·
 `/context` (window and cumulative token usage) · `/revert` (undo every file
@@ -322,6 +347,18 @@ with `Ctrl-U` / `Ctrl-D`.
   deleting, installing and dangerous shell need confirmation, which `-y` skips.
   A hard-denied command (`rm -rf /`, writing outside the working directory,
   `xargs` feeding `rm`) is refused **regardless of `-y`**.
+- **Three permission modes.** The gate has three settings, each a superset of
+  the last. `ask` (default) confirms every risky action. `auto` runs without
+  asking but still assesses risk. `bypass` also skips the assessment. Hard
+  denials are refused in all three — no mode disables them, so the list above
+  holds even under `bypass`. Select one with `--permission-mode`, which
+  overrides `-y` when both are given.
+
+  Today the flag applies to the `--output-format jsonl` bridge (the macOS
+  client); the TUI and line-mode UI still take the two-valued `-y`. The GUI can
+  also switch mode mid-run — the approver is re-read per tool call, so no
+  restart is needed, and already-pending requests are left alone rather than
+  being resolved for you.
 - **Revertible.** Every write, edit and delete snapshots the previous content
   first, so `/revert` restores the whole session. `delete_file` exists as a
   first-class tool for exactly this reason — prefer it over `bash rm`.
@@ -335,6 +372,38 @@ with `Ctrl-U` / `Ctrl-D`.
 
 Pointing `--cwd` at this repository itself is not the intended use — the file
 tools' checkout protection may refuse writes. Use it on another repository.
+
+## JSONL bridge (`--output-format jsonl`)
+
+For a native front end instead of a terminal. Events stream out on stdout as one
+JSON object per line; commands are read from stdin the same way. Engine logs are
+routed to the per-session file so they never corrupt the stream. `apodex/bridge/`
+implements it; `BridgeSink` is a drop-in replacement for the line-mode
+`Renderer`, so the engine and observers are untouched.
+
+Commands in:
+
+| Command | Effect |
+|---|---|
+| `task` | run a task |
+| `approval_response` | answer a pending approval request |
+| `steer` | queue a message, injected at the next safe boundary |
+| `set_permission_mode` | switch `ask` / `auto` / `bypass` mid-run |
+| `stop` | cooperative stop, landed at a turn boundary |
+| `ping` / `shutdown` | liveness check / exit |
+
+Events out: `hello` first (session id, cwd, mode, model, run and outputs dirs,
+sandbox backend, `permission_mode`), then `task_begin`, `turn_text`,
+`turn_end`, `activity`, `working`, `diff`, `changes`, `todos`, `usage`,
+`plan_review`, `queued`, `rule`, `note`, `permission_mode`, `stopping`,
+`loop_start`, `loop_cancelled`, `task_end`, `pong`, `error`, `llm_failure`,
+`exit`, `echo_user`.
+
+Two compatibility notes for front ends: `hello` carries both the older
+`auto_approve` boolean and the newer `permission_mode` string — treat a missing
+`permission_mode` with `auto_approve: true` as `auto`, not `ask`, or the UI will
+claim it is waiting on a child that never pauses. An unrecognised mode name
+should degrade to `ask`.
 
 ## Layout
 
@@ -362,6 +431,7 @@ apodex/
 ├── session_state.py # session IDs, checkpoints, and resume listings
 ├── middleware.py   # terminal skill-injection wiring
 ├── tui/            # full-screen Textual UI
+├── bridge/         # --output-format jsonl: event stream out, commands in
 └── tests/          # mock-LLM end-to-end plus journal / trace / persistence units
 ```
 

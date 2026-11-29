@@ -16,10 +16,10 @@ import contextlib
 import logging
 import os
 import sys
-from collections.abc import MutableMapping
 from typing import TYPE_CHECKING
 
 from apodex import __version__
+from apodex.llm import publish_model_overrides
 from apodex.profiles import get_profile, terminal_mode_names
 from apodex.render import Renderer
 from apodex.session import TerminalSession
@@ -139,6 +139,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="max output tokens per LLM call (default: the profile's value)",
     )
     p.add_argument("-y", "--yes", action="store_true", help="auto-approve all tool calls (no confirmation prompts)")
+    p.add_argument(
+        "--permission-mode", default=None, choices=("ask", "auto", "bypass"),
+        help="ask (default) confirms each risky action; auto runs without asking; "
+             "bypass also skips risk assessment. Blocked commands are refused in "
+             "every mode. Overrides --yes; currently applies to --output-format jsonl",
+    )
     p.add_argument("-p", "--print", dest="one_shot", action="store_true", help="run TASK once, print the result, exit")
     p.add_argument("--plan", action="store_true", help="start in plan mode: investigate + propose a plan; edits locked until you approve it")
     p.add_argument(
@@ -147,6 +153,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--no-color", action="store_true", help="disable colored output (same as --theme mono)")
     p.add_argument("--no-tui", action="store_true", help="use the plain line-mode UI instead of the full-screen TUI")
+    p.add_argument(
+        "--output-format", default="text", choices=("text", "jsonl"),
+        help="text (default) for humans; jsonl streams machine-readable events "
+             "for a native front end and reads commands on stdin",
+    )
     p.add_argument("--docker", action="store_true", help="require the whole CLI to run inside a container")
     p.add_argument(
         "--native", action="store_true",
@@ -186,31 +197,6 @@ def apply_model_overrides(
     if max_tokens is not None:
         cfg.max_tokens = max_tokens
     return cfg
-
-
-def publish_model_overrides(
-    cfg: ModelConfig, *, environ: MutableMapping[str, str] | None = None,
-) -> None:
-    """Republish the resolved model settings into the environment.
-
-    Reaching ``ModelConfig`` is not enough on its own. The native workflows
-    build their own LLM config from their profile YAML, which interpolates
-    ``${OPENAI_MODEL}`` and ``${OPENAI_MAX_TOKENS}`` from the environment
-    (``workflows/stateful_react_agent/profiles/tui.yaml``), and never consults
-    this object — so ``--model`` and ``--max-tokens`` were both invisible to the
-    agent's own calls even after being applied here. Verified against a
-    recording endpoint: before this, ``--max-tokens 24`` still sent
-    ``max_completion_tokens: 32768``.
-
-    Writing unconditionally is safe because both profile fields resolve *from*
-    these same variables, so with no flag in play this restates the value that
-    was already there.
-    """
-    env = os.environ if environ is None else environ
-    if cfg.model:
-        env["OPENAI_MODEL"] = cfg.model
-    if cfg.max_tokens:
-        env["OPENAI_MAX_TOKENS"] = str(cfg.max_tokens)
 
 
 def _init_readline() -> None:
@@ -454,7 +440,16 @@ async def _amain(argv: list[str] | None = None) -> int:
         print(f"apodex: {terminal_ui.color_warning}", file=sys.stderr)
     interactive = terminal_ui.interactive
     use_tui = terminal_ui.use_tui
-    if interactive and not use_tui:
+    gui_bridge = args.output_format == "jsonl"
+    if gui_bridge:
+        # A front end on the other end of a pipe can always be asked, so this
+        # path is interactive by definition. Inheriting the TTY-derived value
+        # would be actively wrong: ``interactive=False`` makes the approval gate
+        # return ``Decision(False)`` immediately (apodex/observers.py), silently
+        # rejecting every gated tool call for the whole session.
+        interactive = True
+        use_tui = False
+    if interactive and not use_tui and not gui_bridge:
         _init_readline()  # line-mode REPL only — the TUI has its own input box
 
     if args.mode not in terminal_mode_names():
@@ -499,17 +494,36 @@ async def _amain(argv: list[str] | None = None) -> int:
         print(f"error: could not load profile {mode!r}: {exc}", file=sys.stderr)
         return 2
     cfg = dataclasses.replace(profile.model_config)  # copy — session mutates on /model
-    apply_model_overrides(
-        cfg,
-        model=args.model,
-        max_tokens=args.max_tokens,
-        resumed_model=(
-            str(resumed_state.get("model") or "") if resumed_state is not None else None
-        ),
-    )
-    # Must precede TerminalSession: the workflow profile is rendered from the
-    # environment when a task runs, not from cfg.
-    publish_model_overrides(cfg)
+    # A --model (or a resumed session's label) that names a profile choice
+    # carries that choice's endpoint, so the run starts on the provider the
+    # user actually picked rather than the profile's default one.
+    chosen = profile.model_choices.get(args.model) if args.model else None
+    if chosen is None and args.model is None and resumed_state is not None:
+        label = str(resumed_state.get("model_label") or "").strip()
+        chosen = profile.model_choices.get(label) if label else None
+    if chosen is not None:
+        if not chosen.switchable:
+            print(f"error: cannot use {chosen.name!r}: {chosen.reason}", file=sys.stderr)
+            return 2
+        cfg.model = chosen.model
+        cfg.base_url = chosen.base_url
+        cfg.api_key = chosen.api_key
+        cfg.protocol = chosen.protocol
+        cfg.reasoning_effort = chosen.reasoning_effort
+        apply_model_overrides(cfg, max_tokens=args.max_tokens)
+        # Must precede TerminalSession: the workflow profile is rendered from
+        # the environment when a task runs, not from cfg.
+        publish_model_overrides(cfg, provider=chosen.provider, endpoint=True)
+    else:
+        apply_model_overrides(
+            cfg,
+            model=args.model,
+            max_tokens=args.max_tokens,
+            resumed_model=(
+                str(resumed_state.get("model") or "") if resumed_state is not None else None
+            ),
+        )
+        publish_model_overrides(cfg)
     max_turns = args.max_turns if args.max_turns is not None else (profile.max_turns or 50)
 
     # Purely local BYOK validation. This must remain before TerminalSession/TUI
@@ -551,6 +565,26 @@ async def _amain(argv: list[str] | None = None) -> int:
             return 2
     if resumed_state is not None:
         session.restore(resumed_state)
+
+    # GUI bridge path: a native front end drives this process over pipes.
+    # Checked before the TUI because both own the session's output seam, and
+    # this one must also claim stdout before anything else writes to it.
+    if gui_bridge:
+        from apodex.bridge import build_bridge
+        runner, writer = build_bridge(
+            session, auto_approve=args.yes, permission_mode=args.permission_mode,
+        )
+        # Engine logs go to the per-session file, never to the event stream.
+        _route_engine_logs(runner.sink, session.session_id)
+        if resumed_state is not None:
+            writer.emit(
+                "resumed",
+                {"session_id": session.session_id, "messages": len(session.history)},
+            )
+        try:
+            return await runner.serve(initial_task=args.task)
+        finally:
+            writer.close()
 
     # Full-screen TUI path: the app owns the terminal; engine logs route to its
     # widget sink, and it runs the given task (if any) on mount.

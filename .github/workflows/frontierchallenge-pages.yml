@@ -22,6 +22,7 @@ concurrency:
 
 jobs:
   build:
+    if: github.repository == 'ApodexAI/FrontierAgent'
     name: Validate and package static site
     runs-on: ubuntu-latest
     steps:

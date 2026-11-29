@@ -199,6 +199,11 @@ uv run frontier-agent --resume SESSION_ID
 建议第一次在新项目中使用时明确说明“只分析，不修改”。需要修改时先查看审批
 界面中的命令和 diff，不要为了省事默认添加 `--yes`。
 
+本文档描述的是终端 TUI。macOS 图形客户端（`macapp/`）走 `--output-format jsonl`
+桥接路径，审批粒度由输入框左下角的权限切换器控制，共三档：询问 / 自动 / 放行。
+三档都不会放开硬性拒绝。详见
+[`apodex/README.md`](../../apodex/README.md#safety)。
+
 ## 8. 可选的联网与长上下文配置
 
 网页搜索和抓取不是启动 TUI 的必需条件。需要时编辑 `.env`：

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from plugins.tools import ToolRegistry, get_builtin_tools
 
-
 EXPECTED_TOOLS = {
     "add_task",
     "assign_task",
@@ -11,6 +10,7 @@ EXPECTED_TOOLS = {
     "create_file",
     "create_subagent",
     "download_file",
+    "ego_browser",
     "file_editor_create",
     "file_editor_str_replace",
     "file_editor_view",

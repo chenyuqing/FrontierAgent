@@ -6,7 +6,16 @@ workflow_profile: tui
 
 llm:
   provider: ${OPENAI_PROVIDER:-openai}
+  protocol: ${OPENAI_PROTOCOL:-chat_completions}
+  effort: ${OPENAI_REASONING_EFFORT:-}
   model: ${OPENAI_MODEL}
+  # Selectable with ``/model`` in a live session (the TUI picker lists these).
+  # OPENAI_MODELS is an optional comma-separated list in .env; every entry must
+  # be served by the same OPENAI_BASE_URL / OPENAI_API_KEY. The first entry is
+  # the default, and an unset OPENAI_MODELS collapses to just OPENAI_MODEL.
+  models:
+    - ${OPENAI_MODEL}
+    - ${OPENAI_MODELS:-}
   base_url: ${OPENAI_BASE_URL}
   api_key: ${OPENAI_API_KEY}
   temperature: 1.0

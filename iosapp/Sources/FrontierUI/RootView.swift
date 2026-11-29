@@ -1,0 +1,254 @@
+import SwiftUI
+import UniformTypeIdentifiers
+import FrontierCore
+
+public struct FrontierRootView: View {
+    @ViewState<AppModel> private var model: AppModel
+    @ViewState<Destination> private var selection = .research
+    @ViewState<Bool> private var history = false
+    @ViewState<Bool> private var evidence = false
+    @ViewState<ResearchSource?> private var selectedSource: ResearchSource?
+    private let compactPreview: Bool
+    @Environment(\.scenePhase) private var scenePhase
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var width
+    #endif
+    public init(model: AppModel = AppModel(), compactPreview: Bool = false) { _model = ViewState(initialValue: model); self.compactPreview = compactPreview }
+    enum Destination: String, CaseIterable, Identifiable {
+        case research, files, browser
+        var id: Self { self }
+        var title: String { switch self { case .research: "研究"; case .files: "资料"; case .browser: "浏览" } }
+        var symbol: String { switch self { case .research: "sparkle.magnifyingglass"; case .files: "folder"; case .browser: "globe" } }
+    }
+    private var sidebar: Bool {
+        #if os(iOS)
+        width == .regular
+        #else
+        !compactPreview
+        #endif
+    }
+    private var sidebarSelection: Binding<Destination?> {
+        Binding(get: { selection }, set: { if let value = $0 { selection = value } })
+    }
+    public var body: some View {
+        Group {
+            if sidebar {
+                NavigationSplitView {
+                    List(selection: sidebarSelection) {
+                        Section { ForEach(Destination.allCases) { item in Label(item.title, systemImage: item.symbol).tag(item) } }
+                        Section("最近研究") {
+                            ForEach(model.sessions.prefix(20)) { session in
+                                Button { model.select(session.id); selection = .research } label: {
+                                    VStack(alignment: .leading, spacing: 5) { Text(session.title).lineLimit(2); Text(session.updatedAt, style: .date).font(.caption).foregroundStyle(.secondary) }
+                                }.buttonStyle(.plain).disabled(model.session.running)
+                            }
+                        }
+                    }.navigationTitle("Frontier")
+                        .toolbar { ToolbarItem { Button { model.newSession(); selection = .research } label: { Image(systemName: "square.and.pencil") }.accessibilityLabel("新建研究").disabled(model.session.running) } }
+                        .safeAreaInset(edge: .bottom) { Button { model.showSettings = true } label: { Label("模型与设置", systemImage: "slider.horizontal.3").frame(maxWidth: .infinity, alignment: .leading).padding() }.buttonStyle(.plain) }
+                        .navigationSplitViewColumnWidth(min: 210, ideal: 250, max: 320)
+                } detail: { NavigationStack { destination(selection) } }
+            } else {
+                TabView(selection: $selection) {
+                    ForEach(Destination.allCases) { item in
+                        NavigationStack { destination(item) }.tabItem { Label(item.title, systemImage: item.symbol) }.tag(item)
+                    }
+                }
+            }
+        }
+        .tint(FAStyle.accent)
+        .sheet(isPresented: $model.showSettings) { SettingsView(model: model) }
+        .sheet(isPresented: $history) { historyView }
+        .sheet(isPresented: $evidence) { EvidenceView(notebook: model.session.notebook, open: { evidence = false; showURL($0) }) }
+        .sheet(item: $selectedSource) { source in SourceView(source: source, open: { selectedSource = nil; showURL(source.url) }) }
+        .alert("提示", isPresented: Binding(get: { model.notice != nil }, set: { if !$0 { model.notice = nil } })) { Button("好") { model.notice = nil } } message: { Text(model.notice ?? "") }
+        .environment(\.openURL, OpenURLAction { url in
+            if url.scheme == "fa-source" {
+                let id = (url.host ?? "").uppercased()
+                if let source = model.session.notebook?.sources.first(where: { $0.id == id }) { selectedSource = source }
+                return .handled
+            }
+            if url.scheme == "https" { showURL(url.absoluteString); return .handled }
+            return .discarded
+        })
+        .onChange(of: scenePhase) { _, phase in if phase == .background { model.backgrounded() } else if phase == .active { model.foregrounded() } }
+    }
+    @ViewBuilder private func destination(_ item: Destination) -> some View {
+        Group {
+            switch item {
+            case .research: ResearchView(model: model, showEvidence: { evidence = true })
+            case .files: FilesView(model: model)
+            case .browser: BrowserView(model: model)
+            }
+        }
+        .navigationTitle(item == .research ? "Frontier" : item.title)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                if item == .research && !sidebar {
+                    Button { history = true } label: { Image(systemName: "clock.arrow.circlepath") }.accessibilityLabel("研究历史")
+                    Button { model.newSession() } label: { Image(systemName: "square.and.pencil") }.accessibilityLabel("新建研究").disabled(model.session.running)
+                }
+                Button { model.showSettings = true } label: { Image(systemName: "slider.horizontal.3") }.accessibilityLabel("模型与设置")
+            }
+        }
+    }
+    private func showURL(_ value: String) {
+        guard !model.session.running else { model.notice = "研究正在使用浏览器，请先停止任务后手动浏览"; return }
+        selection = .browser
+        Task { do { try await model.browser.show(value) } catch { model.notice = safeError(error) } }
+    }
+    private var historyView: some View {
+        NavigationStack {
+            List(model.sessions) { item in
+                Button { model.select(item.id); history = false; selection = .research } label: {
+                    VStack(alignment: .leading, spacing: 6) { Text(item.title).foregroundStyle(.primary); Text(item.updatedAt, style: .date).font(.caption).foregroundStyle(.secondary) }
+                }.disabled(model.session.running)
+            }.overlay { if model.sessions.isEmpty { ContentUnavailableView("还没有研究记录", systemImage: "clock", description: Text("你的研究会自动保存在设备上。")) } }
+                .navigationTitle("研究历史").toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { history = false } } }
+        }.frame(minWidth: 280, minHeight: 400)
+    }
+}
+
+private struct ResearchView: View {
+    @Bindable var model: AppModel
+    @ViewState<Bool> private var switchingModel = false
+    var showEvidence: () -> Void
+    @FocusState private var composing: Bool
+    private struct Grouping: Identifiable { var id: UUID; var items: [TranscriptItem]; var steps: Bool }
+    private var groups: [Grouping] {
+        var result: [Grouping] = []
+        for item in model.session.messages {
+            let step = item.role == "tool" || item.role == "progress"
+            if step, result.last?.steps == true { result[result.count - 1].items.append(item) } else { result.append(Grouping(id: item.id, items: [item], steps: step)) }
+        }
+        return result
+    }
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 24) {
+                    if model.session.messages.isEmpty { welcome }
+                    if let notebook = model.session.notebook { researchCard(notebook) }
+                    ForEach(groups) { group in
+                        if group.steps { StepGroup(items: group.items) } else if let item = group.items.first { message(item) }
+                    }
+                    if model.session.running {
+                        HStack(alignment: .top, spacing: 10) {
+                            ProgressView().controlSize(.small)
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(model.session.status)
+                                if !model.codexActivity.isEmpty { Text(model.codexActivity).font(.caption) }
+                            }.font(.callout).foregroundStyle(.secondary)
+                        }.accessibilityElement(children: .combine)
+                    }
+                    Color.clear.frame(height: 1).id("latest")
+                }.frame(maxWidth: 780, alignment: .leading).padding(.horizontal, 20).padding(.vertical, 24).frame(maxWidth: .infinity)
+            }.background(FAStyle.background)
+                .onChange(of: model.session.messages.count) { _, _ in if model.session.running { withAnimation { proxy.scrollTo("latest", anchor: .bottom) } } }
+                .onChange(of: model.session.id) { _, _ in proxy.scrollTo("latest", anchor: .bottom) }
+                .safeAreaInset(edge: .bottom, spacing: 0) { composer }
+        }
+    }
+    private var welcome: some View {
+        VStack(alignment: .leading, spacing: 23) {
+            Label("FRONTIER AGENT", systemImage: "sparkle").font(.caption.weight(.semibold)).tracking(2).foregroundStyle(FAStyle.accent)
+            Text("让好奇心，\n走得更远。").font(.system(.largeTitle, design: .serif, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
+            Text("从一个问题出发，追溯来源、核对证据，留下值得信任的答案。").font(.body).foregroundStyle(.secondary).lineSpacing(4)
+            VStack(spacing: 0) {
+                suggestion("比较与决策", detail: "比较两种方案，整理依据与取舍", symbol: "arrow.left.arrow.right", prompt: "请比较以下两种方案的适用场景、成本与局限，并给出有来源的建议：")
+                Divider().padding(.leading, 50)
+                suggestion("梳理一个主题", detail: "从不同来源理解来龙去脉", symbol: "text.magnifyingglass", prompt: "请研究以下主题，拆解关键问题，核对不同来源，并标明仍不确定之处：")
+            }.background(FAStyle.card, in: RoundedRectangle(cornerRadius: 18))
+            Label("设备独立运行 · 研究自动保存", systemImage: "iphone").font(.caption).foregroundStyle(.secondary)
+        }.padding(.vertical, 22)
+    }
+    private func suggestion(_ title: String, detail: String, symbol: String, prompt: String) -> some View {
+        Button { model.session.draft = prompt; composing = true } label: {
+            HStack(alignment: .top, spacing: 13) {
+                Image(systemName: symbol).foregroundStyle(FAStyle.accent).frame(width: 24).padding(.top, 2)
+                VStack(alignment: .leading, spacing: 5) { Text(title).font(.headline).foregroundStyle(.primary); Text(detail).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.leading) }
+                Spacer(minLength: 0); Image(systemName: "arrow.up.right").font(.caption).foregroundStyle(.tertiary)
+            }.padding(17).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+    private func researchCard(_ notebook: ResearchNotebook) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top) { Label(notebook.phaseTitle, systemImage: notebook.done ? "checkmark.seal" : "circle.dotted").font(.headline); Spacer(minLength: 8); Text("R\(notebook.revision)").font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
+            if !notebook.questions.isEmpty {
+                DisclosureGroup("\(notebook.questions.count) 个问题 · \(notebook.sources.count) 份来源 · \(notebook.notes.count) 条证据") {
+                    VStack(alignment: .leading, spacing: 12) {
+                        ForEach(notebook.questions) { question in HStack(alignment: .top) { Text(question.id).font(.caption.monospaced()).foregroundStyle(FAStyle.accent); Text(question.question).font(.subheadline) } }
+                    }.padding(.top, 12)
+                }.font(.subheadline).foregroundStyle(.secondary)
+            }
+            HStack {
+                Button("查看证据", systemImage: "quote.bubble", action: showEvidence).font(.subheadline).disabled(notebook.sources.isEmpty)
+                Spacer()
+                if let url = model.fileURL(notebook.reportPath), notebook.done { ShareLink(item: url) { Label("导出", systemImage: "square.and.arrow.up") }.font(.subheadline) }
+            }
+        }.padding(18).background(FAStyle.card, in: RoundedRectangle(cornerRadius: 18))
+    }
+    @ViewBuilder private func message(_ item: TranscriptItem) -> some View {
+        if item.role == "image", let path = item.imagePath, let url = model.fileURL(path) {
+            GeneratedImageView(url: url, prompt: item.text)
+        } else if item.role == "user" {
+            HStack { Spacer(minLength: 24); Text(item.text).textSelection(.enabled).padding(16).background(FAStyle.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 18)) }
+        } else if item.role == "notice" { Label(item.text, systemImage: "info.circle").font(.callout).foregroundStyle(.secondary).padding(16).frame(maxWidth: .infinity, alignment: .leading).background(FAStyle.fill, in: RoundedRectangle(cornerRadius: 14)) }
+        else { MarkdownView(text: item.text) }
+    }
+    private var composer: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 16) {
+                Menu {
+                    Picker("工作方式", selection: $model.session.mode) { ForEach(WorkMode.allCases, id: \.self) { Text($0.title).tag($0) } }
+                    if model.session.mode == .research { Picker("研究范围", selection: $model.session.scope) { ForEach(ResearchScope.allCases, id: \.self) { Text($0.title).tag($0) } } }
+                } label: { Label(model.session.mode.title, systemImage: "chevron.down").font(.subheadline.weight(.medium)) }
+                .disabled(model.session.running || !model.session.messages.isEmpty)
+                Spacer(minLength: 4)
+                Button { switchingModel = true } label: {
+                    HStack(spacing: 5) { Text(model.settings.model.trimmed.isEmpty ? "选择模型" : model.settings.model).lineLimit(1); Image(systemName: "chevron.up.chevron.down") }.font(.caption).foregroundStyle(.secondary)
+                }.disabled(model.connectionBusy).accessibilityLabel("切换模型").accessibilityIdentifier("switchModel")
+            }
+            if let image = model.imageGroup { Label("生图 · " + image.name + " · " + image.connection.model, systemImage: "photo.artframe").font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
+            if model.canRetry {
+                Button { composing = false; model.retryLastRequest() } label: {
+                    HStack {
+                        Label("重试上次请求", systemImage: "arrow.clockwise")
+                        Spacer(minLength: 8)
+                        Text(model.settings.model.trimmed.isEmpty ? "选择模型" : model.settings.model).font(.caption).lineLimit(1)
+                    }.font(.subheadline.weight(.medium)).padding(.horizontal, 14).padding(.vertical, 11)
+                        .background(FAStyle.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                }.buttonStyle(.plain).foregroundStyle(FAStyle.accent).accessibilityIdentifier("retryRequest")
+            }
+            HStack(alignment: .bottom, spacing: 12) {
+                TextField(model.session.notebook == nil ? "想研究什么？" : "补充问题，或输入“继续”…", text: $model.session.draft, axis: .vertical)
+                    .textFieldStyle(.plain).lineLimit(1...6).focused($composing).padding(.vertical, 11).accessibilityIdentifier("researchInput")
+                if model.session.running {
+                    Button { model.stop() } label: { Image(systemName: "stop.fill").frame(width: 44, height: 44).background(FAStyle.fill, in: Circle()) }.buttonStyle(.plain).accessibilityLabel("停止研究")
+                } else {
+                    Button { composing = false; model.send() } label: { Image(systemName: "arrow.up").font(.headline).foregroundStyle(.white).frame(width: 44, height: 44).background(model.canSend ? FAStyle.accent : Color.gray.opacity(0.35), in: Circle()) }.buttonStyle(.plain).disabled(!model.canSend).accessibilityLabel("开始研究").accessibilityIdentifier("sendResearch")
+                }
+            }.padding(.horizontal, 14).padding(.vertical, 5).background(FAStyle.card, in: RoundedRectangle(cornerRadius: 22)).overlay(RoundedRectangle(cornerRadius: 22).stroke(.primary.opacity(0.07), lineWidth: 1))
+        }.frame(maxWidth: 780).padding(.horizontal, 20).padding(.vertical, 12).frame(maxWidth: .infinity).background(.bar)
+            .sheet(isPresented: $switchingModel) { ModelSwitchView(model: model) }
+    }
+}
+private struct StepGroup: View {
+    let items: [TranscriptItem]
+    var body: some View {
+        DisclosureGroup {
+            VStack(alignment: .leading, spacing: 14) {
+                ForEach(items) { item in
+                    if item.role == "tool" {
+                        DisclosureGroup {
+                            Text(item.detail ?? "").font(.caption.monospaced()).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
+                        } label: { Label(item.text, systemImage: item.success == true ? "checkmark.circle" : "exclamationmark.circle").foregroundStyle(item.success == true ? Color.secondary : FAStyle.accent) }
+                    } else { Text(item.text).font(.subheadline).foregroundStyle(.secondary) }
+                }
+            }.padding(.top, 12)
+        } label: { Label("\(items.filter { $0.role == "tool" }.count) 个研究步骤", systemImage: "list.bullet.rectangle").font(.subheadline.weight(.medium)).foregroundStyle(.secondary) }
+    }
+}

@@ -167,6 +167,8 @@ TUI 打开后，在底部输入框粘贴以下只读任务并按 Enter：
 | `/exit` | 退出 TUI |
 
 Agent 执行写入操作时默认显示 diff 并请求批准。初次使用不要添加 `--yes`。
+（`--yes` 是 TUI 唯一的审批开关；更细的 `--permission-mode ask|auto|bypass`
+目前只作用于 macOS 客户端使用的 `--output-format jsonl` 桥接路径。）
 Native 模式不是操作系统沙箱，获批的命令拥有当前 macOS/Linux 用户的权限；
 需要容器隔离边界时可显式选择 `--docker`。
 

@@ -75,6 +75,10 @@ def load_react_profile(
         resolved = _deep_merge(resolved, alias_overrides)
     if overrides:
         resolved = _deep_merge(resolved, overrides)
+    if inline is None and _PROFILE_ALIASES.get(name, name) == "tui":
+        from workflows._shared.tui_config import configure_tui_profile
+
+        configure_tui_profile(resolved)
     return resolved
 
 
@@ -105,18 +109,17 @@ def _resolve_thinking_format(profile: dict[str, Any]) -> ThinkingFormat:
     return infer_thinking_format(model_id, default="tag")
 
 
-def create_react_llm(profile: dict[str, Any]) -> LLMClient:
-    """Create the ReAct LLM from a profile dict, keyed on ``llm.protocol``.
+def _build_react_leg(cfg: dict[str, Any]) -> LLMClient:
+    """One endpoint's client for the ReAct profile.
 
-    - ``anthropic`` → native Anthropic Messages API (thinking + signature).
-    - ``responses`` → OpenAI Responses API (reasoning + encrypted_content).
-    - ``chat_completions`` (default) → OpenAI-compatible Chat Completions.
+    ``llm.protocol`` picks the transport: ``anthropic`` and ``responses`` go
+    through :func:`build_protocol_client`, everything else is an
+    OpenAI-compatible Chat Completions client.
     """
     from frontier_agent.infra.llm import with_provider_stamp
     from frontier_agent.infra.openai_client import OpenAIClient
     from frontier_agent.infra.protocol_client import build_protocol_client
 
-    cfg = profile["llm"]
     provider = cfg.get("_provider_label") or cfg.get("provider") or "openai"
     protocol_client = build_protocol_client(cfg, title="FrontierAgent-StatefulReAct")
     if protocol_client is not None:
@@ -151,6 +154,54 @@ def create_react_llm(profile: dict[str, Any]) -> LLMClient:
         extra_body=extra_body or None,
     )
     return with_provider_stamp(client, str(provider))
+
+
+def create_react_llm(profile: dict[str, Any]) -> LLMClient:
+    """Create the ReAct LLM from a profile dict, keyed on ``llm.protocol``.
+
+    - ``anthropic`` → native Anthropic Messages API (thinking + signature).
+    - ``responses`` → OpenAI Responses API (reasoning + encrypted_content).
+    - ``chat_completions`` (default) → OpenAI-compatible Chat Completions.
+
+    When ``llm.fallback:`` names a model, the result is a native
+    :class:`~frontier_agent.infra.llm.LLMFallbackChain` that tries the primary
+    first and fails over on quota / 5xx / timeout failures — the same contract
+    ``create_swarm_llm`` gives agent_team. A gateway that stalls into a
+    Cloudflare ``524`` (a 5xx to this classifier) then degrades to the other
+    endpoint instead of ending the run: the loop's own retries, the streaming
+    watchdog and ``force_final_answer`` all go through this client, so the
+    rescue call fails over too.
+    """
+    cfg = profile["llm"]
+    primary = _build_react_leg(cfg)
+
+    fallback_cfg = cfg.get("fallback")
+    if not isinstance(fallback_cfg, dict) or not fallback_cfg.get("model"):
+        return primary
+
+    from frontier_agent.infra.llm import FallbackEntry, LLMFallbackChain
+
+    triggers = ("rate_limit", "5xx", "timeout")
+    return LLMFallbackChain(
+        entries=[
+            FallbackEntry(
+                model=primary,
+                triggers=triggers,
+                provider=str(cfg.get("_provider_label") or cfg.get("provider") or "openai"),
+            ),
+            # Last entry: the chain re-raises on it regardless of triggers, so
+            # the fallback leg's own errors propagate to the caller.
+            FallbackEntry(
+                model=_build_react_leg(fallback_cfg),
+                triggers=triggers,
+                provider=str(
+                    fallback_cfg.get("_provider_label")
+                    or fallback_cfg.get("provider")
+                    or "openai"
+                ),
+            ),
+        ],
+    )
 
 
 def build_react_model_profile(profile: dict[str, Any]) -> Any:

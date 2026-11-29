@@ -12,6 +12,7 @@ permissions:
 
 jobs:
   build-and-push:
+    if: github.repository == 'ApodexAI/FrontierAgent'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository

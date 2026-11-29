@@ -42,6 +42,8 @@ class ModelConfig:
     # Model context window (tokens) — drives the context-fill indicator and the
     # compaction limit. Override with $OPENAI_CONTEXT_WINDOW for big/small models.
     context_window: int = 128_000
+    protocol: str = "chat_completions"
+    reasoning_effort: str = ""
 
     @property
     def redacted_key(self) -> str:
@@ -78,6 +80,7 @@ class RuntimeConfigStatus:
     api_key_env: str | None
     api_key_configured: bool
     issues: tuple[RuntimeConfigIssue, ...] = ()
+    protocol: str = "chat_completions"
 
     @property
     def errors(self) -> tuple[RuntimeConfigIssue, ...]:
@@ -100,7 +103,7 @@ _UNRESOLVED_ENV_RE = re.compile(r"\$(?:\{|[A-Z_])")
 # and ``workflows/agent_team/__init__.py`` (both define the same frozenset as
 # ``WEB_TOOL_NAMES``) or with the profile-override filtering in
 # ``workflows/*/nodes/main_agent.py``.
-CLOSED_BOOK_WEB_TOOLS = frozenset({"web_search", "web_fetch", "download_file"})
+CLOSED_BOOK_WEB_TOOLS = frozenset({"web_search", "web_fetch", "download_file", "ego_browser"})
 
 # Native workflow → the env flag that puts it in closed-book mode at runtime.
 _WORKFLOW_CLOSED_BOOK_ENV = {
@@ -176,7 +179,37 @@ def inspect_runtime_config(
         key_configured = False
 
     issues: list[RuntimeConfigIssue] = []
-    if not key_configured:
+    if cfg.protocol not in {"chat_completions", "anthropic", "responses", "bedrock", "codex_cli"}:
+        issues.append(RuntimeConfigIssue(
+            code="invalid_protocol",
+            message="OPENAI_PROTOCOL must be chat_completions, anthropic, responses, bedrock, or codex_cli.",
+            env_var="OPENAI_PROTOCOL",
+        ))
+    if cfg.context_window <= 0 or not 0 < cfg.max_tokens < cfg.context_window:
+        issues.append(RuntimeConfigIssue(
+            code="invalid_token_budget",
+            message=(
+                "The output token limit must be positive and smaller than the context window. "
+                "Set OPENAI_MAX_TOKENS and OPENAI_CONTEXT_WINDOW, or edit the model's limits."
+            ),
+            env_var="OPENAI_MAX_TOKENS",
+        ))
+    if cfg.protocol == "codex_cli":
+        from frontier_agent.infra.codex_cli_client import codex_executable, codex_home
+
+        try:
+            codex_executable(env)
+        except ValueError as exc:
+            issues.append(RuntimeConfigIssue(code="missing_codex_cli", message=str(exc)))
+        config_dir = codex_home(env)
+        key_configured = any((config_dir / name).is_file() for name in ("config.toml", "auth.json"))
+        if not key_configured:
+            issues.append(RuntimeConfigIssue(
+                code="missing_codex_config",
+                message="Configure or log in to Codex CLI first, or set FRONTIER_AGENT_CODEX_HOME.",
+                env_var="FRONTIER_AGENT_CODEX_HOME",
+            ))
+    elif not key_configured:
         source = f" ({api_key_env})" if api_key_env else ""
         issues.append(RuntimeConfigIssue(
             code="missing_api_key",
@@ -266,13 +299,17 @@ def inspect_runtime_config(
         api_key_env=api_key_env,
         api_key_configured=key_configured,
         issues=tuple(issues),
+        protocol=cfg.protocol,
     )
 
 
 def format_runtime_config_status(status: RuntimeConfigStatus) -> str:
     """Format safe runtime metadata for line mode or TUI display."""
     source = f" ({status.api_key_env})" if status.api_key_env else ""
-    endpoint = status.endpoint_host or "provider default"
+    endpoint = "local official Codex CLI" if status.protocol == "codex_cli" else (
+        status.endpoint_host or "provider default"
+    )
+    credential = "Codex configuration" if status.protocol == "codex_cli" else f"API key{source}"
     profile_path = status.profile_path or "unknown"
     lines = [
         f"profile: {status.profile_name} ({profile_path})",
@@ -280,7 +317,7 @@ def format_runtime_config_status(status: RuntimeConfigStatus) -> str:
         f"provider: {status.provider}",
         f"model: {status.model or 'missing'}",
         f"endpoint: {endpoint}",
-        f"API key{source}: {'configured' if status.api_key_configured else 'missing'}",
+        f"{credential}: {'configured' if status.api_key_configured else 'missing'}",
     ]
     lines.extend(f"error: {issue.message}" for issue in status.errors)
     lines.extend(f"warning: {issue.message}" for issue in status.warnings)

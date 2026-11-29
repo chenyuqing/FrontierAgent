@@ -795,6 +795,8 @@ async def test_cancelled_checkpoint_cannot_overwrite_newer_save(tmp_path, monkey
         journal=SimpleNamespace(to_dict=journal_snapshot,
                                 observed_paths=lambda: [], revert_bases=lambda: {}),
         plan_state=SimpleNamespace(active=False), _persist_lock=CheckpointLock(),
+        # Local addition: _persist also records the /model picker entry name.
+        model_label="fake",
     )
     persist = session._persist
 

@@ -11,6 +11,7 @@ from plugins.tools.collect_reports import collect_reports
 from plugins.tools.create_file import create_file
 from plugins.tools.create_subagent import create_subagent
 from plugins.tools.download_file import download_file
+from plugins.tools.ego_browser import ego_browser
 from plugins.tools.file_editor import (
     file_editor_create,
     file_editor_str_replace,
@@ -34,6 +35,7 @@ logger = logging.getLogger(__name__)
 _BUILTIN_TOOLS: list[Tool] = [
     web_search,
     web_fetch,
+    ego_browser,
     download_file,
     bash,
     create_subagent,

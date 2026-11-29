@@ -26,7 +26,7 @@ _NO_WEB = os.environ.get("SWARM_NO_WEB", "").lower() in ("1", "true", "yes", "on
 # only see that agent's /workspace + /inputs (ro) + /outputs.
 # Named once so the role pool and the profile-override path in
 # nodes/main_agent.py cannot disagree about what "no web" means.
-WEB_TOOL_NAMES = frozenset({"web_search", "web_fetch", "download_file"})
+WEB_TOOL_NAMES = frozenset({"web_search", "web_fetch", "download_file", "ego_browser"})
 
 _FS_TOOLS = ["bash", "grep_search", "glob_search"]
 

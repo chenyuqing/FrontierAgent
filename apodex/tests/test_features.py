@@ -977,6 +977,24 @@ def test_generic_loop_no_tool_stop_is_a_normal_finish():
     assert _is_complete_run("max_turns", no_tool_is_complete=True) is False
 
 
+def test_workflow_own_complete_status_beats_no_tool_stop():
+    """The stateful ReAct node runs ``no_tool_behavior="stop"``: its normal
+    success is ``answer_status="complete"`` + ``stopped_by="no_tool"``, and
+    the workflow's own status is authoritative. Salvage exits publish
+    ``best_effort`` / ``not_found`` instead and must stay incomplete."""
+    from apodex.task_runner import _is_complete_run
+
+    assert _is_complete_run(
+        "no_tool", answer_status="complete", answer_source="agent",
+    ) is True
+    assert _is_complete_run(
+        "no_tool", answer_status="best_effort", answer_source="agent",
+    ) is False
+    assert _is_complete_run(
+        "no_tool", answer_status="complete", answer_source="reporter_llm",
+    ) is True
+
+
 def test_workflow_complete_agent_no_tool_is_a_normal_finish():
     """A workflow-certified agent answer may terminate via a tool-free turn."""
     from apodex.task_runner import _is_complete_run
@@ -1680,6 +1698,13 @@ def test_read_file_image_vision(tmp_path, monkeypatch):
     monkeypatch.setattr("plugins.tools._reader_core._vision_read", lambda data, mime: None)
     out_fail = asyncio.run(read_file.ainvoke({"path": "sample.png"}))
     assert "vision unavailable" in out_fail
+
+    # Configured but failing: the note must not send the user back to settings
+    # that are already right (this is the hub-rejects-images case).
+    monkeypatch.setenv("READDOC_VISION_URL", "https://vision.example/v1")
+    out_failed_call = asyncio.run(read_file.ainvoke({"path": "sample.png"}))
+    assert "vision unavailable" in out_failed_call
+    assert "request failed" in out_failed_call
 
 
 def test_grep_context_lines(tmp_path, monkeypatch):

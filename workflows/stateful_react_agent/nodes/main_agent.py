@@ -103,6 +103,7 @@ from workflows.stateful_react_agent.prompts import (
     BOARD_PROMPT_ADDENDUM,
     get_direct_system_prompt,
     get_react_system_prompt,
+    plan_tool_addendum,
 )
 
 logger = logging.getLogger(__name__)
@@ -124,7 +125,36 @@ _STATEFUL_FINALIZATION_MESSAGE = (
     "no deliverable and no answer."
 )
 
-_llm_cache: dict[str, tuple[dict[str, Any], Any, ModelProfile | None]] = {}
+_llm_cache: dict[tuple[str, ...], tuple[dict[str, Any], Any, ModelProfile | None]] = {}
+
+# The environment the workflow profile interpolates for its LLM. A live
+# ``/model`` (or ``/mode``) switch republishes these variables — see
+# ``apodex.llm.publish_model_overrides`` — and the cache key carries their
+# values so the next task builds a client for the new model instead of
+# replaying the one built for the previous model.
+_LLM_ENV_VARS = (
+    "FRONTIER_AGENT_CODEX_HOME",
+    "FRONTIER_AGENT_CODEX_BIN",
+    "OPENAI_PROVIDER",
+    "OPENAI_MODEL",
+    "OPENAI_BASE_URL",
+    "OPENAI_API_KEY",
+    "OPENAI_MAX_TOKENS",
+    "OPENAI_PROTOCOL",
+    "OPENAI_REASONING_EFFORT",
+    "OPENAI_CONTEXT_WINDOW",
+    "OPENAI_MAX_INPUT_TOKENS",
+    "OPENAI_FALLBACK_PROVIDER",
+    "OPENAI_FALLBACK_PROTOCOL",
+    "OPENAI_FALLBACK_REASONING_EFFORT",
+    "OPENAI_FALLBACK_MODEL",
+    "OPENAI_FALLBACK_BASE_URL",
+    "OPENAI_FALLBACK_API_KEY",
+)
+
+
+def _llm_env_fingerprint() -> tuple[str, ...]:
+    return tuple(os.environ.get(name, "") for name in _LLM_ENV_VARS)
 
 
 # Wall-clock arithmetic lives in the shared finalization component; these
@@ -359,7 +389,7 @@ def _resolve_llm_and_profile(
         )
 
         bypass_cache = bool(profile_overrides) or profile_inline is not None
-        cache_key = profile_name or "__inline__"
+        cache_key = (profile_name or "__inline__", *_llm_env_fingerprint())
         if bypass_cache or cache_key not in _llm_cache:
             profile = load_react_profile(
                 profile_name or "",
@@ -825,6 +855,10 @@ async def react_agent_node(state: dict[str, Any], ctx: NodeContext) -> dict[str,
     # task-board + sandbox-FS notes are tool-dependent — skip them in direct mode.
     if task_board and not direct:
         system_prompt = f"{system_prompt}{BOARD_PROMPT_ADDENDUM}"
+    # Same gating for the plan tool: only describe it when it is bound, so the
+    # benchmark profiles (which never bind it) see an unchanged prompt.
+    if not direct:
+        system_prompt = f"{system_prompt}{plan_tool_addendum(tool_names)}"
     if reporter_enabled:
         # Keep the research agent's draft/salvage answer in the same language
         # as the reporter.  This also makes the fail-open path language-stable

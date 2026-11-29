@@ -71,10 +71,11 @@ def research_tools() -> list[Any]:
     """
     from apodex.local_tools import bash, read_file
     from apodex.todo import todo_write
+    from plugins.tools.ego_browser import ego_browser
     from plugins.tools.web_fetch import web_fetch
     from plugins.tools.web_search import web_search
 
-    return [web_search, web_fetch, bash, read_file, todo_write]
+    return [ego_browser, web_search, web_fetch, bash, read_file, todo_write]
 
 
 def terminal_tool_registry() -> dict[str, Any]:
@@ -221,6 +222,8 @@ _MUTATION_GUARD = re.compile(
 def is_mutating_tool(name: str, args: dict) -> bool:
     """True if a tool call would change the working tree / system state — i.e.
     the calls Plan mode must block. A write tool, or a non-read-only ``bash``."""
+    if name == "ego_browser":
+        return args.get("action") != "skill" or bool(args.get("script"))
     if name in _WRITE_TOOLS or name in _SANDBOX_WRITE_TOOLS:
         return True
     if name == "bash":
@@ -373,6 +376,11 @@ def assess_tool_risk(name: str, args: dict, cwd: str) -> ToolRisk:
     if name in _READ_ONLY:
         return ToolRisk(RISK_SAFE, "read-only", _arg_path(args))
 
+    if name == "ego_browser":
+        if args.get("action") == "skill" and not args.get("script"):
+            return ToolRisk(RISK_SAFE, "reads the installed browser guide", "ego-browser skill")
+        return ToolRisk(RISK_CONFIRM, "runs a script in the local browser", str(args.get("script", "")))
+
     if name in _WRITE_TOOLS:
         path = _arg_path(args)
         if _outside_cwd(path, cwd):
@@ -438,6 +446,15 @@ def assess_with_rules(
        downgrades: the typed-confirmation gate must still fire.
     """
     base = assess_tool_risk(name, args, cwd)
+    if rules is not None and getattr(rules, "load_error", None):
+        # The file exists but could not be read or parsed. The deny list is
+        # unknown, so the only safe decision is to block rather than fall back
+        # to an empty (permissive) policy.
+        return ToolRisk(
+            RISK_DENY,
+            "saved permission rules could not be read; refusing to run with an unknown policy",
+            base.target,
+        )
     if rules is not None and rules.denies(name, args):
         return ToolRisk(RISK_DENY, "denied by a saved rule", base.target)
     if base.level == RISK_DENY or base.must_ask:

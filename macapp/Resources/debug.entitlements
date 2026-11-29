@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Debug builds only.
+       Without this, an ad-hoc signed app is a "restricted process": `leaks`,
+       `heap`, and `malloc_history` cannot read its memory, so they report
+       unresolvable framework allocations as leaks and the numbers mean nothing.
+       Granting it makes the memory tooling usable, which is the only way to
+       check for leaks without Instruments.
+
+       Never ship this in a release build: it lets any process attach to and
+       inspect the app. Scripts/bundle.sh applies it for `debug` only. -->
+  <key>com.apple.security.get-task-allow</key>
+  <true/>
+</dict>
+</plist>

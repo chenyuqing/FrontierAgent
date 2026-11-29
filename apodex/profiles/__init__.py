@@ -21,11 +21,13 @@ from __future__ import annotations
 import importlib
 import logging
 import os
-from collections.abc import Callable
-from dataclasses import dataclass
+import re
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field, replace
 from functools import cache
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from apodex.config import (
     ModelConfig,
@@ -34,6 +36,8 @@ from apodex.config import (
     inspect_runtime_config,
 )
 from frontier_agent.infra.providers import environment_variable_source
+
+logger = logging.getLogger(__name__)
 
 _PKG_DIR = Path(__file__).resolve().parent
 _USER_DIR = Path(os.path.expanduser("~/.apodex/profiles"))
@@ -85,6 +89,41 @@ def _workflow_tool_names(workflow: str, workflow_profile: str) -> tuple[str, ...
 
 
 @dataclass(frozen=True)
+class ModelChoice:
+    """One selectable ``/model`` entry resolved to the endpoint it runs on.
+
+    A bare entry (``gpt-5-mini``) keeps the profile's own endpoint. A
+    ``provider:model`` entry (``deepseek:deepseek-chat``) resolves the named
+    ``config/providers.yaml`` entry, so switching moves the base URL and API
+    key with the model — the credentials come from ``.env`` exactly as they do
+    for ``llm.provider:``.
+    """
+
+    name: str          # what the picker shows and ``/model`` accepts
+    model: str         # the id sent on the wire
+    base_url: str | None
+    api_key: str
+    provider: str
+    #: What the picker prefixes the model with ("``<label> -> <model>``") so the
+    #: endpoint is confirmable before switching: the explicitly named provider,
+    #: else the endpoint's host. Empty falls back to ``provider``.
+    label: str = ""
+    #: False when this endpoint cannot be adopted at runtime — a native
+    #: Anthropic/Bedrock wire protocol the OpenAI-compatible session client
+    #: and workflow render cannot follow, or a provider whose key is unset.
+    #: ``reason`` carries the actionable message for the failed switch.
+    switchable: bool = True
+    reason: str = ""
+    protocol: str = "chat_completions"
+    reasoning_effort: str = ""
+
+    @property
+    def display(self) -> str:
+        """``<provider> -> <model>`` for the ``/model`` listing and picker."""
+        return f"{self.label or self.provider} -> {self.model}"
+
+
+@dataclass(frozen=True)
 class AgentProfile:
     """A resolved profile: LLM config + prompt + tools + skills + observers.
 
@@ -106,6 +145,10 @@ class AgentProfile:
     api_key_env: str | None = None
     base_url_env: str | None = None
     model_env: str | None = None
+    #: ``models`` entry → the endpoint it resolves to (``ModelChoice``). A
+    #: ``provider:model`` entry carries its own base_url/api_key, which is what
+    #: lets ``/model`` switch between providers rather than just model ids.
+    model_choices: Mapping[str, ModelChoice] = field(default_factory=dict)
     path: str = ""
     # Optional native workflow selector.  Profiles without one continue to use
     # the lightweight terminal ReAct loop.
@@ -210,7 +253,12 @@ def _tool_factory(names: list[str]) -> Callable[[], list[Any]]:
 
 def _model_list(llm: dict[str, Any]) -> list[str]:
     """The selectable models: ``llm.models`` (list) or the single ``llm.model``.
-    First entry is the default. Duplicates removed, order preserved."""
+    First entry is the default. Duplicates removed, order preserved.
+
+    A candidate may itself be a comma-separated list — env files are flat, so
+    several ids reach the profile through one ``${VAR}`` (``${OPENAI_MODELS}``
+    in the shipped modes) and fan out here.
+    """
     raw = llm.get("models")
     candidates = list(raw) if isinstance(raw, list) else []
     single = llm.get("model")
@@ -218,10 +266,194 @@ def _model_list(llm: dict[str, Any]) -> list[str]:
         candidates.append(single)
     out: list[str] = []
     for m in candidates:
-        s = str(m).strip()
-        if s and s not in out:
-            out.append(s)
+        for part in str(m).split(","):
+            s = part.strip()
+            if s and s not in out:
+                out.append(s)
     return out
+
+
+def _endpoint_label(base_url: str | None) -> str:
+    """``host[:port]`` for the picker's provider label; "" when unusable."""
+    if not base_url:
+        return ""
+    parts = urlsplit(base_url)
+    host = parts.hostname or ""
+    if host and parts.port:
+        host = f"{host}:{parts.port}"
+    return host
+
+
+def _model_choices(
+    llm: dict[str, Any], base: ModelConfig, base_provider: str,
+) -> dict[str, ModelChoice]:
+    """Resolve every selectable name to the endpoint it actually runs on.
+
+    ``<provider>:<model>`` where ``<provider>`` names a ``providers.yaml``
+    entry resolves that entry's credentials; a bare name keeps the profile's
+    own endpoint. The provider prefix is only treated as one when it matches a
+    registered name, so a model id that merely contains a colon (Bedrock
+    versions, for one) stays a same-endpoint entry.
+    """
+    from frontier_agent.infra.providers import (
+        load_providers,
+        provider_metadata,
+        resolve_provider,
+    )
+
+    try:
+        providers = load_providers()
+    except Exception as exc:  # registry optional — bare entries still resolve
+        logger.debug("providers registry unavailable for model choices: %s", exc)
+        providers = {}
+
+    # Explicitly named provider wins; otherwise the host tells the user which
+    # endpoint a switch would actually hit.
+    base_label = (
+        os.environ.get("OPENAI_PROVIDER", "").strip()
+        or _endpoint_label(base.base_url)
+    )
+
+    choices: dict[str, ModelChoice] = {}
+    for name in _model_list(llm):
+        provider_name, sep, model_id = name.partition(":")
+        if not (sep and provider_name in providers):
+            choices[name] = ModelChoice(
+                name=name,
+                model=name,
+                base_url=base.base_url,
+                api_key=base.api_key,
+                provider=base_provider,
+                label=base_label,
+                protocol=base.protocol,
+                reasoning_effort=base.reasoning_effort,
+            )
+            continue
+
+        provider_type = str(providers[provider_name].get("type") or "openai_compat").lower()
+        creds = resolve_provider(provider_name)
+        api_key = str(creds.get("api_key") or "")
+        switchable, reason = True, ""
+        if provider_type not in ("openai", "openai_compat"):
+            switchable = False
+            reason = (
+                f"provider {provider_name!r} speaks the {provider_type!r} wire "
+                "protocol, which runtime switching cannot adopt; use an "
+                "OpenAI-compatible entry for this model instead"
+            )
+        elif not api_key:
+            switchable = False
+            try:
+                key_env = provider_metadata(provider_name).api_key_env
+            except Exception:
+                key_env = None
+            reason = (
+                f"no API key for provider {provider_name!r} — set "
+                f"{key_env or 'its key variable'} in .env"
+            )
+        choices[name] = ModelChoice(
+            name=name,
+            model=model_id,
+            base_url=(str(creds["base_url"]) if creds.get("base_url") else None),
+            api_key=api_key,
+            provider=provider_name,
+            label=provider_name,
+            switchable=switchable,
+            reason=reason,
+        )
+    return choices
+
+
+# ``OPENAI_MODEL_2`` / ``OPENAI_BASE_URL_2`` / ``OPENAI_API_KEY_2`` — one
+# numbered triple per extra endpoint, all inside .env.
+_INDEXED_SLOT_RE = re.compile(r"^OPENAI_MODEL_(\d+)$")
+
+
+def _env_slot_choices(base: ModelConfig, base_provider: str) -> list[ModelChoice]:
+    """Extra endpoints from numbered ``OPENAI_MODEL_<n>`` .env triples.
+
+    Every group of ``OPENAI_MODEL_<n>`` (plus optional ``OPENAI_BASE_URL_<n>``,
+    ``OPENAI_API_KEY_<n>``, ``OPENAI_PROVIDER_<n>``) is one more endpoint in the
+    ``/model`` picker — the whole provider lives in .env, no registry edit. A
+    slot that omits the URL or key falls back to the profile's own, so one can
+    also just name another model on the base endpoint.
+
+    ``OPENAI_MODEL_<n>`` accepts a comma-separated list: several models served
+    by one provider share the slot's URL and key (``OPENAI_MODEL_2=a,b``).
+    Returns choices in slot order (listed order within a slot); the caller
+    merges them, so a model id that also exists on another endpoint stays
+    selectable under a disambiguated name instead of being dropped.
+    """
+    slots: list[tuple[int, str]] = []
+    for key, value in os.environ.items():
+        match = _INDEXED_SLOT_RE.match(key)
+        if match and value.strip():
+            slots.append((int(match.group(1)), value))
+
+    choices: list[ModelChoice] = []
+    for number, raw in sorted(slots):
+        base_url = os.environ.get(f"OPENAI_BASE_URL_{number}", "").strip()
+        api_key = os.environ.get(f"OPENAI_API_KEY_{number}", "").strip()
+        provider = os.environ.get(f"OPENAI_PROVIDER_{number}", "").strip()
+        protocol = os.environ.get(f"OPENAI_PROTOCOL_{number}", "").strip().lower() or (
+            "chat_completions" if base_url else base.protocol
+        )
+        effort = os.environ.get(f"OPENAI_REASONING_EFFORT_{number}", "").strip()
+        if not base_url and f"OPENAI_REASONING_EFFORT_{number}" not in os.environ:
+            effort = base.reasoning_effort
+        api_key = api_key or base.api_key
+        # The slot's own provider name, else the host the models will actually
+        # be called at (the slot's URL, or the base one it falls back to).
+        label = provider or _endpoint_label(base_url or base.base_url)
+        switchable, reason = True, ""
+        if not api_key and protocol != "codex_cli":
+            switchable = False
+            reason = f"no API key — set OPENAI_API_KEY_{number} in .env"
+        for part in raw.split(","):
+            model = part.strip()
+            if not model:
+                continue
+            choices.append(ModelChoice(
+                name=model,
+                model=model,
+                base_url=base_url or base.base_url,
+                api_key=api_key,
+                provider=provider or base_provider,
+                label=label,
+                switchable=switchable,
+                reason=reason,
+                protocol=protocol,
+                reasoning_effort=effort,
+            ))
+    return choices
+
+
+def _merge_choice(
+    choices: dict[str, ModelChoice], choice: ModelChoice,
+) -> str:
+    """Add ``choice`` under a unique selectable name; "" for an exact duplicate.
+
+    Two endpoints that serve the same model id both stay selectable — the
+    later one under ``<model>@<label>`` — because dropping it would hide a
+    provider the user configured. Same endpoint (model + URL + key) is a real
+    duplicate and is skipped.
+    """
+    existing = choices.get(choice.name)
+    if existing is None:
+        choices[choice.name] = choice
+        return choice.name
+    if (existing.model, existing.base_url, existing.api_key, existing.protocol, existing.reasoning_effort) == (
+        choice.model, choice.base_url, choice.api_key, choice.protocol, choice.reasoning_effort,
+    ):
+        return ""
+
+    base_alias = f"{choice.model}@{choice.label or choice.provider}"
+    alias, counter = base_alias, 2
+    while alias in choices:
+        alias = f"{base_alias}-{counter}"
+        counter += 1
+    choices[alias] = replace(choice, name=alias)
+    return alias
 
 
 def _model_env_source(llm: dict[str, Any]) -> str | None:
@@ -271,6 +503,8 @@ def _resolve_llm(
         ),
         max_tokens=int(llm.get("max_tokens", 8192)),
         context_window=int(llm.get("context_window", 128_000)),
+        protocol=str(llm.get("protocol") or "chat_completions").strip().lower(),
+        reasoning_effort=str(llm.get("effort") or "").strip(),
     )
     return (
         cfg,
@@ -310,14 +544,21 @@ def _build(name: str) -> AgentProfile:
         else _prompt_builder(str(agent.get("base_prompt") or "coding"))
     )
     max_turns = agent.get("max_turns")
+    llm_block = dict(raw.get("llm") or {})
     model_config, models, provider, api_key_env, base_url_env, model_env = _resolve_llm(
-        dict(raw.get("llm") or {}), dict(source.get("llm") or {}),
+        llm_block, dict(source.get("llm") or {}),
     )
+    model_choices = _model_choices(llm_block, model_config, provider)
+    for slot in _env_slot_choices(model_config, provider):
+        name = _merge_choice(model_choices, slot)
+        if name:
+            models.append(name)
     return AgentProfile(
         name=str(raw.get("name") or name),
         description=str(raw.get("description") or ""),
         model_config=model_config,
         models=models,
+        model_choices=model_choices,
         system_prompt=system_prompt,
         tools=_tool_factory([str(t) for t in (raw.get("tools") or [])]),
         declared_tools=tuple(str(t) for t in (raw.get("tools") or [])),

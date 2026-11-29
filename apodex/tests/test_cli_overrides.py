@@ -53,7 +53,10 @@ def test_overrides_are_republished_where_the_workflow_will_read_them() -> None:
     environ: dict[str, str] = {}
     cfg = apply_model_overrides(_cfg(), model="flag-model", max_tokens=24)
     publish_model_overrides(cfg, environ=environ)
-    assert environ == {"OPENAI_MODEL": "flag-model", "OPENAI_MAX_TOKENS": "24"}
+    assert environ == {
+        "OPENAI_MODEL": "flag-model", "OPENAI_MAX_TOKENS": "24",
+        "OPENAI_PROTOCOL": "chat_completions", "OPENAI_REASONING_EFFORT": "",
+    }
 
 
 def test_republishing_without_flags_restates_the_profile_values() -> None:
@@ -61,7 +64,10 @@ def test_republishing_without_flags_restates_the_profile_values() -> None:
     # must write back what was already there rather than a parser constant.
     environ = {"OPENAI_MODEL": "profile-model", "OPENAI_MAX_TOKENS": "32768"}
     publish_model_overrides(apply_model_overrides(_cfg()), environ=environ)
-    assert environ == {"OPENAI_MODEL": "profile-model", "OPENAI_MAX_TOKENS": "32768"}
+    assert environ == {
+        "OPENAI_MODEL": "profile-model", "OPENAI_MAX_TOKENS": "32768",
+        "OPENAI_PROTOCOL": "chat_completions", "OPENAI_REASONING_EFFORT": "",
+    }
 
 
 def test_non_positive_max_tokens_is_rejected_before_a_session_starts(

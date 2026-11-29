@@ -88,8 +88,9 @@ deliverables, and `/outputs/scratch` is reserved for persisted intermediate work
 Agent Team sub-agents receive scoped workspaces while sharing approved inputs and
 outputs.
 
-The interactive terminal adds a second layer on top of this — an approval gate,
-hard denials that survive `--yes`, and a journal backing `/revert`. Those are
+The interactive terminal adds a second layer on top of this — an approval gate
+with three permission modes, hard denials that survive all of them, and a
+journal backing `/revert`. Those are
 documented in [`apodex/README.md`](../apodex/README.md#safety), and the trace and
 log paths each session writes in
 [run artifacts and timestamps](run-artifacts.md).

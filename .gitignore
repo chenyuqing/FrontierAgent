@@ -60,3 +60,21 @@ private/
 
 # User specific claude configurations
 .claude
+
+# Local mobile builds, signing and personal workspace data
+**/*DerivedData*/
+**/.swiftpm/
+**/xcuserdata/
+*.mobileprovision
+*.provisionprofile
+*.p12
+*.p8
+*.key
+*.jks
+*.keystore
+*.ipa
+*.apk
+*.aab
+*.xcarchive/
+*.xcresult/
+workspaces/

@@ -8,6 +8,7 @@ redirect / remember / reject branches are unchanged.
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar, cast
@@ -357,7 +358,9 @@ class ModelScreen(ModalScreen[str]):
     """Pick a model with arrow-keys + Enter. Dismisses with the model id, or None.
 
     Populated from the active profile's model list (``session.models``); the
-    current model is pre-highlighted.
+    current model is pre-highlighted. ``labels`` maps each name to the display
+    text shown instead of it (``provider -> model``), while the id the screen
+    dismisses with stays the selectable name.
     """
 
     DEFAULT_CSS = """
@@ -371,10 +374,14 @@ class ModelScreen(ModalScreen[str]):
 
     BINDINGS: ClassVar[list[BindingType]] = [("escape", "cancel", "cancel")]
 
-    def __init__(self, models: list[str], current: str = "") -> None:
+    def __init__(
+        self, models: list[str], current: str = "",
+        labels: Mapping[str, str] | None = None,
+    ) -> None:
         super().__init__()
         self.models = models
         self.current = current
+        self.labels = dict(labels or {})
 
     def compose(self) -> ComposeResult:
         with Vertical(id="ml-box"):
@@ -384,7 +391,8 @@ class ModelScreen(ModalScreen[str]):
     def _options(self) -> list[Option]:
         opts: list[Option] = []
         for m in self.models:
-            label = m + ("  (current)" if m == self.current else "")
+            text = self.labels.get(m) or m
+            label = text + ("  (current)" if m == self.current else "")
             opts.append(Option(label, id=m))
         if not opts:
             opts.append(Option("no models in this profile", disabled=True))

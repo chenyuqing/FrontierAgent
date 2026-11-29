@@ -6,6 +6,22 @@
 审批，以及 `agent_team` 运行时的异步干预。还没有启动 TUI 时，请先完成
 [macOS / Linux 开箱即用教程](install/tui-endpoint-quickstart.zh-CN.md)。
 
+### 使用 ego-browser 查资料
+
+本机原生运行的 `react` 和 `agent_team` 默认优先使用已安装的 Ego Lite 查找资料、
+打开来源页面并提取内容。`./run.sh` 和 `./run-codex.sh` 都适用；团队模式由协调器
+安排一名研究代理使用浏览器，避免多个代理同时操作。
+
+FA 会先通过 `ego_browser` 工具分段读取当前安装版本的完整使用说明，再执行浏览器
+操作。脚本调用沿用 FA 当前的执行权限设置；需要登录、验证码或手动处理浏览器提示时，
+FA 会交还控制权。浏览器不可用时，才使用原有 `web_search` / `web_fetch` 作为备用。
+
+无需修改模型配置。启动时自动从桌面用户的 `~/.local/bin/ego-browser` 或 PATH 查找程序；
+安装在其他位置时，可在 `.env` 中设置 `FRONTIER_AGENT_EGO_BROWSER_BIN` 的绝对路径。
+默认偏好为 `FRONTIER_AGENT_BROWSER=ego`；设为 `builtin` 后重新启动 FA，可恢复原有
+检索方式。已运行的 FA 进程需要重启以加载本次更新。Docker 运行和基准测试配置不自动
+启用本机浏览器；禁用联网的任务也不会获得此工具。
+
 ## 1. 先认识界面
 
 ```text
