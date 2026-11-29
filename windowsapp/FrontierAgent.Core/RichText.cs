@@ -68,6 +68,7 @@ public static partial class RichText
             if (hashes is >= 1 and <= 6 && line.Length > hashes && line[hashes] == ' ') blocks.Add(new("h" + hashes, line[(hashes+1)..]));
             else if (line is "---" or "***" or "___") blocks.Add(new("rule", ""));
             else if (line.StartsWith('>')) blocks.Add(new("quote", line[1..].TrimStart()));
+            else if (Regex.IsMatch(line, @"^[-+*]\s+")) blocks.Add(new("text", "• " + line[2..]));
             else blocks.Add(new("text", lines[i]));
             i++;
         }

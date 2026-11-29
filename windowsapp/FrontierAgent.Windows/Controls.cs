@@ -9,7 +9,7 @@ internal static class Controls
     public static readonly SolidColorBrush Accent = new(Color.FromRgb(174, 76, 43));
     public static Button Button(string text, Action click)
     {
-        var b = new Button { Content = text, Padding = new Thickness(12, 7, 12, 7), Margin = new Thickness(0, 0, 8, 8), MinHeight = 34 };
+        var b = new Button { Content = text, Padding = new Thickness(12, 7, 12, 7), Margin = new Thickness(0, 0, 8, 8), MinHeight = 34, Background = Brushes.White, BorderBrush = new SolidColorBrush(Color.FromRgb(216, 215, 210)), Foreground = Accent, BorderThickness = new Thickness(1), Cursor = System.Windows.Input.Cursors.Hand };
         b.Click += (_, _) => click(); return b;
     }
     public static TextBlock Label(string text, double size = 14) => new() { Text = text, FontSize = size, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 8) };

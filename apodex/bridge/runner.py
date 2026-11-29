@@ -153,7 +153,14 @@ class BridgeRunner:
             if initial_task:
                 self._start_task(initial_task)
             await self.control.run()
-            await self._await_current_task()
+            # EOF/shutdown means the GUI is gone, unlike the cooperative Stop
+            # button. No human can answer an approval and no browser host can
+            # reply now. Cancel the live loop so teardown can reap its tools.
+            self.approver.cancel_all(reason="shutdown")
+            if self._task is not None and not self._task.done():
+                self._task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._await_current_task()
         finally:
             self.approver.cancel_all()
             if self.browser_relay is not None:

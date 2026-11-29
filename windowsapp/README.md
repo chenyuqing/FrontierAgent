@@ -15,7 +15,7 @@ cd FrontierAgent
 uv sync --frozen
 ```
 
-3. 解压便携包，运行 `FrontierAgent.exe`。设置中选择发行版和 Linux 路径，例如：
+3. 运行 `FrontierAgent-windows-0.1.0-x64-Setup.exe` 安装；也可解压便携包运行 `FrontierAgent.exe`。设置中选择发行版和 Linux 路径，例如：
    - 发行版：`Ubuntu`
    - 仓库：`~/FrontierAgent`
    - 工作目录：`~/FA-Workspace`

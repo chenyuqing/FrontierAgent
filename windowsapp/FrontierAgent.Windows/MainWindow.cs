@@ -28,6 +28,7 @@ internal sealed class MainWindow : Window
     private readonly Button send, retry, stop;
     private readonly DispatcherTimer timer;
     private bool dirty, changing, closing;
+    private readonly Dictionary<Entry, (string Text, FrameworkElement View)> entryViews = [];
     private TaskCompletionSource<bool>? ready;
     private string lastDiagnostic = "";
     public MainWindow()
@@ -161,18 +162,21 @@ internal sealed class MainWindow : Window
         foreach (var entry in current.Entries)
         {
             if (entry.Text.Length == 0) continue;
+            if (entryViews.TryGetValue(entry, out var cached) && cached.Text == entry.Text) { messages.Children.Add(cached.View); continue; }
             if (entry.Role is "tool" or "thinking" or "plan" or "note")
             {
                 // Keep tool output inspectable without rebuilding thousands of controls.
                 var expand = new Expander { Header = entry.Role == "thinking" ? "推理过程" : entry.Text.Split('\n')[0], Margin = new Thickness(0, 4, 0, 8) };
-                expand.Expanded += (_, _) => { if (expand.Content == null) expand.Content = new TextBox { Text = entry.Text, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 360, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }; }; messages.Children.Add(expand); continue;
+                expand.Expanded += (_, _) => { if (expand.Content == null) expand.Content = new TextBox { Text = entry.Text, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 360, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }; }; entryViews[entry] = (entry.Text, expand); messages.Children.Add(expand); continue;
             }
             var panel = new StackPanel { Margin = new Thickness(14) };
             var heading = new DockPanel(); heading.Children.Add(Label(entry.Role == "user" ? "我" : entry.Role == "report" ? "研究报告" : entry.Role == "error" ? "需要处理" : "FA", 12));
             var copy = Button("复制", () => Controls.Copy(entry.Text)); copy.HorizontalAlignment = HorizontalAlignment.Right; heading.Children.Add(copy); panel.Children.Add(heading);
             panel.Children.Add(Markdown.View(entry.Text));
-            messages.Children.Add(new Border { Child = panel, CornerRadius = new CornerRadius(12), Background = entry.Role == "user" ? new SolidColorBrush(Color.FromRgb(241, 235, 225)) : Brushes.White, BorderThickness = new Thickness(entry.Role == "error" ? 1 : 0), BorderBrush = Brushes.IndianRed, Margin = new Thickness(0, 5, 0, 12) });
+            var bubble = new Border { Child = panel, CornerRadius = new CornerRadius(12), Background = entry.Role == "user" ? new SolidColorBrush(Color.FromRgb(241, 235, 225)) : Brushes.White, BorderThickness = new Thickness(entry.Role == "error" ? 1 : 0), BorderBrush = Brushes.IndianRed, Margin = new Thickness(0, 5, 0, 12) };
+            entryViews[entry] = (entry.Text, bubble); messages.Children.Add(bubble);
         }
+        foreach (var stale in entryViews.Keys.Where(e => !current.Entries.Contains(e)).ToArray()) entryViews.Remove(stale);
         status.Text = current.Progress; retry.Visibility = current.Failed && current.LastRequest.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         send.IsEnabled = !current.Running; retry.IsEnabled = !current.Running; stop.IsEnabled = current.Running;
         if (atEnd) scroll.ScrollToEnd();

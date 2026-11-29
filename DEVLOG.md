@@ -1077,3 +1077,25 @@ retry state and Markdown parsing. `Windows native desktop` adds actual Windows
 launcher, WPF math/layout/DPAPI checks and self-contained x64 archive builds.
 Full WSL2 + real provider + real Windows ego lite remains unverified on a physical
 Windows machine. This preview requires WSL2 and separately installed FA dependencies.
+
+### 2026-11-29 · Native math and table rendering
+
+Android 0.6.1, iOS 0.2.4 (6), macOS 0.1.1 and Windows 0.1.0 now render common
+LaTeX math locally, with inline/display delimiters, fractions, scripts and sums.
+Apple clients share a native SwiftUI/SwiftMath component. Android uses native
+JLaTeXMath drawables; Windows uses WPF-Math. No WebView or remote rendering/CDN.
+Unsupported or incomplete math remains visible as source; message copy/export
+continues to preserve the complete original Markdown.
+
+Tables protect pipes inside escaped text, code spans and formulas, use a stable
+column count and widths, fill missing cells, respect alignment and scroll
+horizontally. Code fences remain literal, with native headings, lists and links.
+Mathematical fixtures include formula-in-table and narrow-width screenshots.
+Dependencies are version-pinned and third-party/font notices ship with the apps.
+
+Verification so far: Apple parser 14 checks; macOS core 100 checks; iOS core 146,
+Codex/relay 82, settings 27; iOS simulator build; Android native renderer 11 checks
+and two widths, plus existing copy/retry/background suite 35 checks. Windows CI
+46247418041 passed 20 core checks, three WPF layout snapshots, native formula and
+DPAPI checks, plus 35 Python bridge checks. Final package checks are recorded in
+`docs/releases/mobile-v0.6.1.md` once artifacts are assembled.

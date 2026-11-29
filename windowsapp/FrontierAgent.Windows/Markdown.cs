@@ -41,7 +41,8 @@ internal static class Markdown
             {
                 FrameworkElement body = b.Kind == "math" ? Formula(b.Text, true) : new TextBox { Text = b.Text, IsReadOnly = true, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 14, BorderThickness = new Thickness(0), Background = Brushes.Transparent, AcceptsReturn = true };
                 var box = new StackPanel { Margin = new Thickness(10) };
-                box.Children.Add(Controls.Button(b.Kind == "math" ? "复制公式" : "复制代码", () => Controls.Copy(b.Text)));
+                var copy = Controls.Button(b.Kind == "math" ? "复制公式" : "复制代码", () => Controls.Copy(b.Text));
+                copy.HorizontalAlignment = HorizontalAlignment.Right; box.Children.Add(copy);
                 box.Children.Add(new ScrollViewer { Content = body, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled });
                 root.Children.Add(new Border { Child = box, CornerRadius = new CornerRadius(8), Background = Brushes.WhiteSmoke, Margin = new Thickness(0, 6, 0, 12) });
             }

@@ -33,15 +33,25 @@ jobs:
         run: |
           Copy-Item THIRD_PARTY_NOTICES.md windowsapp/dist/app/
           "Commit: $env:GITHUB_SHA" | Set-Content windowsapp/dist/app/SOURCE.txt
+          $runtimePackages = Get-ChildItem "$env:USERPROFILE/.nuget/packages" -Directory | Where-Object { $_.Name -like 'microsoft.*.runtime.win-x64' }
+          foreach ($package in $runtimePackages) {
+            Get-ChildItem $package.FullName -Recurse -File | Where-Object { $_.Name -match '^(LICENSE|THIRD-PARTY-NOTICES)\.(txt|TXT)$' } | ForEach-Object {
+              Copy-Item $_.FullName ("windowsapp/dist/app/Notices/" + $package.Name + "-" + $_.Name)
+            }
+          }
+          & "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe" windowsapp/Scripts/setup.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Installer build failed' }
           Compress-Archive -Path windowsapp/dist/app/* -DestinationPath windowsapp/dist/FrontierAgent-windows-0.1.0-x64.zip
-          $hash = (Get-FileHash windowsapp/dist/FrontierAgent-windows-0.1.0-x64.zip -Algorithm SHA256).Hash.ToLower()
-          "$hash  FrontierAgent-windows-0.1.0-x64.zip" | Set-Content windowsapp/dist/SHA256SUMS.txt
+          Get-ChildItem windowsapp/dist -File | Where-Object { $_.Extension -in '.zip', '.exe' } | ForEach-Object {
+            (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower() + '  ' + $_.Name
+          } | Set-Content windowsapp/dist/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: windows-native-x64
           path: |
             windowsapp/dist/*.zip
+            windowsapp/dist/*-Setup.exe
             windowsapp/dist/SHA256SUMS.txt
             windowsapp/artifacts/
   bridge:

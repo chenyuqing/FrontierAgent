@@ -396,3 +396,30 @@ async def test_approval_response_for_an_unknown_id_is_reported(tmp_path) -> None
     bridge = BridgeRunner(session, writer, JsonlSink(writer), JsonlApprover(writer))
     await bridge._cmd_approval({"t": "approval_response", "id": "ghost", "approved": True})
     assert "no pending approval" in writer.first("error")["msg"]
+
+
+async def test_parent_shutdown_cancels_task_waiting_for_approval(tmp_path) -> None:
+    writer = RecordingWriter()
+    session = _session(tmp_path)
+    approver = JsonlApprover(writer)
+    bridge = BridgeRunner(session, writer, JsonlSink(writer), approver)
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def task(_text: str) -> None:
+        try:
+            started.set()
+            await approver.confirm("bash", "fixture", "needs consent")
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    async def parent_disappears() -> None:
+        await started.wait()
+
+    session.run_task = task
+    bridge.control.run = parent_disappears
+    await asyncio.wait_for(bridge.serve("fixture"), timeout=1)
+    assert cancelled.is_set()
+    assert approver.pending_count == 0
+    assert writer.types()[-1] == "exit"

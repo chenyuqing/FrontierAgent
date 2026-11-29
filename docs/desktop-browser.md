@@ -46,3 +46,11 @@ FA 真实工具读取 ego lite 页面、设置页点击「检查安装」显示�
 时无法显示中文。[CI 46244548413](https://github.com/chenyuqing/FrontierAgent/actions/runs/46244548413)
 在两平台各通过 7 项检查，源码提交 `f761487`。这是主分支调用层的补充修正，已发布的
 `macos-v0.1.0` 标签和 Mac 安装包不改写。
+
+## Windows 0.1.0 预览版
+
+原生 WPF 客户端现已实现，使用 WSL2 内的完整 FA 研究引擎。设置中的浏览器路径是
+**Windows 路径**；Codex 和研究仓库路径则为 **WSL Linux 路径**。启动时读取当前指南，
+由 Windows 主程序调用 ego-browser。请求/结果经已有 JSONL 管道传输，不开放网络服务，
+不将模型密钥转给浏览器进程。安装及限制见 `windowsapp/README.md`。
+上文“尚未交付”的说明记录此前仅调用层完成时的阶段；新客户端的构建验证见 Windows CI。
