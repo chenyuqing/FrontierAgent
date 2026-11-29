@@ -26,6 +26,8 @@ Mac 增加 ego-browser 默认优先、手动检查安装和自定义命令路径
 ego lite 网页成功。Mac DMG 在发布前合入这些改动，源码标签仍为 `macos-v0.1.0`。
 GitHub CI `46243921072` 的 Windows / macOS 调用层各 6 项通过；Mac 设置页手动
 点击检测显示就绪。云端使用 fixture，未登录 Windows 真实浏览器或验证完整 Windows App。
+追加 Windows 管道旧编码下的中文检测结果回归检查，输出改用 JSON ASCII 转义；
+`46244548413` 两平台各 7 项通过。此主分支修正不改写已发布 Mac 标签或安装包。
 
 ### macOS 0.1.0：补充可下载 DMG
 

@@ -41,3 +41,8 @@ GitHub Actions 的 `Desktop browser transport` 在 macOS 与 Windows runner 上�
 2026-11-29：[CI 46243921072](https://github.com/chenyuqing/FrontierAgent/actions/runs/46243921072)
 在 Windows 与 macOS 上均通过 6 项调用层检查，源码提交 `343fe31`。本机 Mac 另通过
 FA 真实工具读取 ego lite 页面、设置页点击「检查安装」显示就绪。
+
+随后修正检测命令的 JSON 输出为 ASCII 转义，避免 Windows 父程序使用旧编码捕获 stdout
+时无法显示中文。[CI 46244548413](https://github.com/chenyuqing/FrontierAgent/actions/runs/46244548413)
+在两平台各通过 7 项检查，源码提交 `f761487`。这是主分支调用层的补充修正，已发布的
+`macos-v0.1.0` 标签和 Mac 安装包不改写。
