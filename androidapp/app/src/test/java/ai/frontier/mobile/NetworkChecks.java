@@ -35,8 +35,16 @@ final class NetworkChecks {
             }
             echo.get(5, java.util.concurrent.TimeUnit.SECONDS);
             tunnel.close();
-            try { new Socket(proxy.getHost(), proxy.getPort()).close(); throw new AssertionError("closed tunnel still listening"); }
-            catch (ConnectException expected) {}
+            // Linux may defer releasing the listening descriptor until the blocked accept wakes.
+            // Assert bounded shutdown instead of racing that wake-up immediately after close().
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
+            boolean refused = false;
+            while (System.nanoTime() < deadline) {
+                try (Socket probe = new Socket()) { probe.connect(new InetSocketAddress(proxy.getHost(), proxy.getPort()), 200); }
+                catch (ConnectException expected) { refused = true; break; }
+                Thread.sleep(10);
+            }
+            if (!refused) throw new AssertionError("closed tunnel still listening after shutdown deadline");
             return 4;
         }
     }
