@@ -195,7 +195,8 @@ public final class AgentApp extends Application {
         JSONArray previous = new JSONArray(session.getJSONArray("history").toString());
         Workspace taskWorkspace = workspace;
         CancellableModel taskClient = client;
-        boolean useResearch = mode != 0;
+        boolean useResearch = AgentEngine.webEnabled(mode, researchScope());
+        boolean preferWeb = mode == 1;
         JSONObject savedResearch = session.optJSONObject("research_state");
         ResearchState notebook = mode == 2 ? savedResearch != null ? new ResearchState(savedResearch) : new ResearchState(text, researchScope()) : null;
         if (notebook != null) {
@@ -258,7 +259,7 @@ public final class AgentApp extends Application {
                         AgentApp.this.toolMessage(name, args, result, success);
                     }
                     public void researchState(JSONObject value) throws Exception { AgentApp.this.researchState(value); }
-                }, previous, text, useResearch, notebook, resuming);
+                }, previous, text, useResearch, notebook, resuming, preferWeb);
             } catch (Exception e) {
                 if (notebook != null) try { notebook.pause(stopped ? "用户停止任务" : AgentEngine.safeError(e)); researchState(notebook.snapshot()); } catch (Exception ignored) {}
                 if (stopped || e instanceof InterruptedException) {

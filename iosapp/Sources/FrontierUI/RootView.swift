@@ -127,13 +127,14 @@ private struct ResearchView: View {
         return result
     }
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
+        ConversationNavigation(sessionID: model.session.id, orderedIDs: groups.map(\.id), anchors: model.session.messages.filter { $0.role == "user" }.map { MessageAnchor(id: $0.id, text: $0.text) }) {
                 LazyVStack(alignment: .leading, spacing: 24) {
                     if model.session.messages.isEmpty { welcome }
                     if let notebook = model.session.notebook { researchCard(notebook) }
                     ForEach(groups) { group in
-                        if group.steps { StepGroup(items: group.items) } else if let item = group.items.first { message(item) }
+                        VStack(alignment: .leading, spacing: 0) {
+                            if group.steps { StepGroup(items: group.items) } else if let item = group.items.first { message(item) }
+                        }.id(group.id).modifier(ConversationMessageTracking(id: group.id))
                     }
                     if model.session.running {
                         HStack(alignment: .top, spacing: 10) {
@@ -148,19 +149,31 @@ private struct ResearchView: View {
                     #if DEBUG && os(iOS)
                     if !model.backgroundFixtureResult.isEmpty { Text(model.backgroundFixtureResult).accessibilityIdentifier("backgroundFixtureResult") }
                     #endif
-                    Color.clear.frame(height: 1).id("latest")
-                }.frame(maxWidth: 780, alignment: .leading).padding(.horizontal, 20).padding(.vertical, 24).frame(maxWidth: .infinity)
-            }.background(FAStyle.background)
-                .onChange(of: model.session.messages.count) { _, _ in if model.session.running { withAnimation { proxy.scrollTo("latest", anchor: .bottom) } } }
-                .onChange(of: model.session.id) { _, _ in proxy.scrollTo("latest", anchor: .bottom) }
-                .safeAreaInset(edge: .bottom, spacing: 0) { composer }
-        }
+                }.frame(maxWidth: 780, alignment: .leading).padding(.leading, 20).padding(.trailing, 44).padding(.vertical, 24).frame(maxWidth: .infinity)
+        }.id(model.session.id).background(FAStyle.background).safeAreaInset(edge: .bottom, spacing: 0) { composer }
     }
     private var welcome: some View {
         VStack(alignment: .leading, spacing: 23) {
             Label("FRONTIER AGENT", systemImage: "sparkle").font(.caption.weight(.semibold)).tracking(2).foregroundStyle(FAStyle.accent)
             Text("让好奇心，\n走得更远。").font(.system(.largeTitle, design: .serif, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
             Text("从一个问题出发，追溯来源、核对证据，留下值得信任的答案。").font(.body).foregroundStyle(.secondary).lineSpacing(4)
+            VStack(alignment: .leading, spacing: 10) {
+                Text("试试这些问题").font(.headline)
+                Text("参考 Apodex 研究示例 · 推荐深度研究").font(.caption).foregroundStyle(.secondary)
+                VStack(spacing: 0) {
+                    ForEach(ResearchExample.featured) { example in
+                        exampleSuggestion(example)
+                        if example != ResearchExample.featured.last { Divider().padding(.leading, 50) }
+                    }
+                }.background(FAStyle.card, in: RoundedRectangle(cornerRadius: 18))
+                DisclosureGroup("更多研究示例 · 医学专题") {
+                    VStack(spacing: 0) {
+                        ForEach(ResearchExample.medical) { example in exampleSuggestion(example) }
+                    }
+                }.font(.subheadline).padding(16).background(FAStyle.card, in: RoundedRectangle(cornerRadius: 18))
+                Text("点击填入问题，可编辑后发送。日期按选择当天生成。").font(.caption).foregroundStyle(.secondary)
+            }
+            Text("从自己的问题出发").font(.headline)
             VStack(spacing: 0) {
                 suggestion("比较与决策", detail: "比较两种方案，整理依据与取舍", symbol: "arrow.left.arrow.right", prompt: "请比较以下两种方案的适用场景、成本与局限，并给出有来源的建议：")
                 Divider().padding(.leading, 50)
@@ -169,8 +182,21 @@ private struct ResearchView: View {
             Label("设备独立运行 · 研究自动保存", systemImage: "iphone").font(.caption).foregroundStyle(.secondary)
         }.padding(.vertical, 22)
     }
+    private func exampleSuggestion(_ example: ResearchExample) -> some View {
+        let symbol: String = switch example {
+        case .fed: "chart.line.uptrend.xyaxis"
+        case .architectures: "cpu"
+        case .euPolicy: "building.columns"
+        case .glp1, .combination: "heart.text.square"
+        }
+        return suggestion(example.title, detail: example.category, symbol: symbol, prompt: { example.prompt() })
+            .accessibilityIdentifier("researchExample-" + example.id)
+    }
     private func suggestion(_ title: String, detail: String, symbol: String, prompt: String) -> some View {
-        Button { model.session.draft = prompt; composing = true } label: {
+        suggestion(title, detail: detail, symbol: symbol, prompt: { prompt })
+    }
+    private func suggestion(_ title: String, detail: String, symbol: String, prompt: @escaping () -> String) -> some View {
+        Button { model.session.draft = prompt(); composing = true } label: {
             HStack(alignment: .top, spacing: 13) {
                 Image(systemName: symbol).foregroundStyle(FAStyle.accent).frame(width: 24).padding(.top, 2)
                 VStack(alignment: .leading, spacing: 5) { Text(title).font(.headline).foregroundStyle(.primary); Text(detail).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.leading) }
@@ -207,10 +233,10 @@ private struct ResearchView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 16) {
                 Menu {
-                    Picker("工作方式", selection: $model.session.mode) { ForEach(WorkMode.allCases, id: \.self) { Text($0.title).tag($0) } }
+                    Picker("工作方式", selection: $model.session.mode) { ForEach(WorkMode.allCases, id: \.self) { Text($0.title + " · " + $0.detail).tag($0) } }
                     if model.session.mode == .research { Picker("研究范围", selection: $model.session.scope) { ForEach(ResearchScope.allCases, id: \.self) { Text($0.title).tag($0) } } }
                 } label: { Label(model.session.mode.title, systemImage: "chevron.down").font(.subheadline.weight(.medium)) }
-                .disabled(model.session.running || !model.session.messages.isEmpty)
+                .disabled(model.session.running || !model.session.messages.isEmpty).accessibilityIdentifier("workMode")
                 Spacer(minLength: 4)
                 Button { switchingModel = true } label: {
                     HStack(spacing: 5) { Text(model.settings.model.trimmed.isEmpty ? "选择模型" : model.settings.model).lineLimit(1); Image(systemName: "chevron.up.chevron.down") }.font(.caption).foregroundStyle(.secondary)

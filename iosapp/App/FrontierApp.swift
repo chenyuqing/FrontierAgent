@@ -14,6 +14,13 @@ struct FrontierApp: App {
         let backgroundDemo = testing && args.contains("--ui-background-demo")
         let fixture: (any ModelServing)? = backgroundDemo ? BackgroundUIFixture() : retryDemo ? RetryUIFixture() : nil
         model = AppModel(isolated: testing, demo: testing && args.contains("--ui-demo"), modelOverride: fixture)
+        if testing && args.contains("--ui-navigation-demo") {
+            model.session.mode = .chat
+            for index in 1...12 {
+                model.session.messages.append(TranscriptItem(role: "user", text: "第 \(index) 个问题：如何核对研究结论？"))
+                model.session.messages.append(TranscriptItem(role: "assistant", text: "第 \(index) 份答复\n\n这里的**“需要”**表示要回到原文。也支持**\"需要\"**与**普通加粗**。\n\n" + Array(repeating: "每一项结论都需要核对来源、证据和局限，保留资料之间的独立性。", count: 7).joined(separator: "\n\n")))
+            }
+        }
         if testing && args.contains("--ui-copy-demo") {
             model.session.messages = [
                 TranscriptItem(role: "user", text: "请保留这些内容：\n第二行与 emoji 🐶"),

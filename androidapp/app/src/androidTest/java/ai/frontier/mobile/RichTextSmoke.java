@@ -18,6 +18,11 @@ public final class RichTextSmoke extends Instrumentation {
         try {
             Activity activity=startActivitySync(new Intent(getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             runOnMainSync(() -> {
+                for(String source:new String[]{"表示**“需要”**时","表示**\"需要\"**时","**“需要”**"}) {
+                    android.text.SpannableStringBuilder styled=MarkdownView.inline(source);
+                    check(!styled.toString().contains("**"),"quoted strong markers hidden");
+                    check(java.util.Arrays.stream(styled.getSpans(0,styled.length(),android.text.style.StyleSpan.class)).anyMatch(s->s.getStyle()==android.graphics.Typeface.BOLD),"quoted strong has bold style");
+                }
                 check(MarkdownView.cells("| A\\|B | `x|y` | $|x|$ |").length==3,"protected pipes");
                 check(MathText.parts("$20 and $30").stream().noneMatch(p->p.math),"currency");
                 check(MathText.parts("$x^2$ and \\(\\alpha\\) and `$code$`").stream().filter(p->p.math).count()==2,"inline formulas");

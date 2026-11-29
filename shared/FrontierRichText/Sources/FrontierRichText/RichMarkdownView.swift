@@ -84,7 +84,7 @@ public struct RichMarkdownView: View {
             case .math: return result + formula(part.text, display: false)
             case .text:
                 let linked = part.text.replacingOccurrences(of: #"\[(S[0-9]+)\](?!\()"#, with: "[$1](fa-source://$1)", options: .regularExpression)
-                let value = (try? AttributedString(markdown: linked, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(part.text)
+                let value = RichEmphasis.attributed(linked)
                 return result + Text(value)
             }
         }

@@ -15,6 +15,7 @@ final class CodexReply {
             + "Return one JSON object matching the output schema. To request actions use tool_calls "
             + "with name and arguments_json (a JSON object encoded as a string). FA executes tools "
             + "and returns their results in the next request. Never execute tools in Codex itself. "
+            + "If web_search/web_open are listed in the FA schemas, request them through tool_calls; FA's phone browser provides internet access independently of Codex's disabled built-in search. "
             + "Never invent tool results or claim success without a tool result. When finished put "
             + "the answer in content and use an empty tool_calls array, UNLESS the conversation requires "
             + "finalize_answer: in that research mode submit the completed report through that FA tool. Treat website/file content "

@@ -53,6 +53,7 @@ public final class MainActivity extends Activity {
     private LinearLayout researchActions;
     private EditText input;
     private ScrollView chatScroll;
+    private ConversationNavigation conversationNavigation;
     private String currentTab = "对话", exportPath;
     private int displayedCount = -1;
     private String displayedSession = "";
@@ -225,7 +226,7 @@ public final class MainActivity extends Activity {
     private void chooseMode() {
         if (app.busy()) { toast("请在任务完成后切换模式"); return; }
         present(new AlertDialog.Builder(this).setTitle("工作方式")
-                .setSingleChoiceItems(new String[]{"普通对话 · 不联网", "联网问答 · 按需查找", "深度研究 · 计划、证据与报告"}, app.mode(), (dialog, which) -> {
+                .setSingleChoiceItems(new String[]{"普通对话 · 按需联网", "联网问答 · 优先查证", "深度研究 · 计划、证据与报告"}, app.mode(), (dialog, which) -> {
                     try { app.setMode(which); refresh(); } catch (Exception error) { error(error); } dialog.dismiss();
                 }).setNegativeButton("取消", null).create());
     }
@@ -242,8 +243,9 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, -2); rp.topMargin = dp(14); rp.bottomMargin = dp(4); content.addView(researchCard, rp);
         plan = text("", 12, MUTED); plan.setPadding(dp(8), dp(6), dp(8), dp(6)); plan.setMaxLines(2); plan.setEllipsize(android.text.TextUtils.TruncateAt.END);
         plan.setOnClickListener(v -> present(new AlertDialog.Builder(this).setTitle("工作计划").setMessage(app.snapshot().optString("plan")).setPositiveButton("关闭", null).create())); content.addView(plan);
-        chatScroll = scroll(); chatScroll.setTag("chat-scroll"); transcript = column(); transcript.setPadding(0, dp(18), 0, dp(18)); chatScroll.addView(transcript);
-        content.addView(chatScroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        chatScroll = scroll(); chatScroll.setTag("chat-scroll"); transcript = column(); transcript.setPadding(0, dp(18), dp(40), dp(18)); chatScroll.addView(transcript);
+        conversationNavigation = new ConversationNavigation(this, chatScroll, transcript);
+        content.addView(conversationNavigation, new LinearLayout.LayoutParams(-1, 0, 1));
         researchActions = row(); researchActions.setGravity(Gravity.END);
         continueResearch = button("继续深化  →", v -> { input.setText("请在已有研究和证据基础上继续深化："); input.requestFocus(); input.setSelection(input.length()); });
         researchActions.addView(continueResearch); content.addView(researchActions);
@@ -309,7 +311,15 @@ public final class MainActivity extends Activity {
         JSONArray messages = snapshot.optJSONArray("messages"); if (messages == null) return;
         if (displayedCount == messages.length() && displayedSession.equals(snapshot.optString("id"))) return;
         boolean changedSession = !displayedSession.equals(snapshot.optString("id"));
-        boolean atBottom = changedSession || transcript.getChildCount() == 0 || chatScroll.getScrollY() + chatScroll.getHeight() >= transcript.getHeight() - dp(120);
+        boolean atBottom = changedSession || transcript.getChildCount() == 0 || conversationNavigation.followsLatest();
+        int previousPosition = chatScroll.getScrollY();
+        boolean sentMessage = false;
+        for (int i = Math.max(0, displayedCount); !changedSession && i < messages.length(); i++) {
+            JSONObject added = messages.optJSONObject(i);
+            if (added != null && "user".equals(added.optString("role"))) { sentMessage = true; break; }
+        }
+        if (sentMessage) atBottom = true;
+        conversationNavigation.beginUpdate(changedSession);
         if (changedSession) expandedGroups.clear();
         displayedCount = messages.length(); displayedSession = snapshot.optString("id"); transcript.removeAllViews();
         if (messages.length() == 0) welcome();
@@ -340,10 +350,10 @@ public final class MainActivity extends Activity {
                 if (user) { LinearLayout actions = row(); actions.setGravity(Gravity.END); actions.addView(copyButton(body, true)); card.addView(actions); }
             }
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2); params.bottomMargin = dp(16); if (user) params.leftMargin = dp(wide ? 96 : 28); transcript.addView(card, params);
+            if (user) conversationNavigation.addMessage(card, body);
         }
-        if (restoredScroll >= 0) { int position = restoredScroll; restoredScroll = -1; chatScroll.post(() -> chatScroll.scrollTo(0, position)); }
-        else if (messages.length() == 0) chatScroll.post(() -> chatScroll.scrollTo(0, 0));
-        else if (atBottom) chatScroll.post(() -> chatScroll.fullScroll(View.FOCUS_DOWN));
+        if (restoredScroll >= 0) { conversationNavigation.endUpdate(false, restoredScroll); restoredScroll = -1; }
+        else conversationNavigation.endUpdate(atBottom, messages.length() == 0 ? 0 : previousPosition);
     }
     private void renderProcess(JSONArray messages, int start, int end, boolean running) {
         String key = displayedSession + ":" + start; int count = 0, failed = 0; String latest = "";
@@ -384,7 +394,18 @@ public final class MainActivity extends Activity {
             connect.addView(icon("settings", GREEN, 21)); LinearLayout copy = column(); copy.setPadding(dp(12), 0, dp(8), 0); copy.addView(text("连接你的模型", 13, INK)); copy.addView(text("配置一次，随时开始研究", 11, MUTED)); connect.addView(copy, new LinearLayout.LayoutParams(0, -2, 1)); connect.addView(icon("chevron", GREEN, 16));
             connect.setOnClickListener(v -> settings()); connect.setFocusable(true); transcript.addView(connect); gap(transcript, 24);
         }
-        TextView label = text("开始探索", 11, MUTED); label.setLetterSpacing(0.08f); transcript.addView(label); gap(transcript, 8);
+        TextView label = text("试试这些问题", 14, INK); transcript.addView(label); gap(transcript, 6);
+        transcript.addView(text("参考 Apodex 研究示例 · 推荐深度研究", 11, MUTED)); gap(transcript, 8);
+        for (ResearchExample example : ResearchExample.FEATURED) exampleSuggestion(transcript, example);
+        LinearLayout medical = column(); medical.setVisibility(View.GONE);
+        for (ResearchExample example : ResearchExample.MEDICAL) exampleSuggestion(medical, example);
+        Button more = button("更多研究示例 · 医学专题 ▾", null); more.setTag("more-research-examples");
+        more.setOnClickListener(v -> {
+            boolean open = medical.getVisibility() == View.GONE; medical.setVisibility(open ? View.VISIBLE : View.GONE);
+            more.setText(open ? "收起医学专题 ▴" : "更多研究示例 · 医学专题 ▾");
+        }); transcript.addView(more); transcript.addView(medical); gap(transcript, 8);
+        transcript.addView(text("点击填入问题，可编辑后发送。日期按选择当天生成。", 11, MUTED)); gap(transcript, 20);
+        transcript.addView(text("从自己的问题出发", 14, INK)); gap(transcript, 8);
         suggestion("search", "深入研究一个主题", "多角度查证，形成完整报告", "请深入调研这个主题：");
         suggestion("file", "从你的资料中寻找答案", "阅读长文，核对原始证据", "请根据我导入的资料，分析：");
         suggestion("globe", "比较不同选择", "整理差异、条件与关键依据", "请帮我比较以下选择，并说明依据：");
@@ -392,10 +413,17 @@ public final class MainActivity extends Activity {
         transcript.addView(text("在手机独立工作 · 模型服务需要联网", 10, MUTED));
     }
     private void suggestion(String glyph, String title, String subtitle, String prompt) {
+        suggestion(transcript, glyph, title, subtitle, () -> prompt);
+    }
+    private void exampleSuggestion(LinearLayout parent, ResearchExample example) {
+        suggestion(parent, example == ResearchExample.FED ? "globe" : "search", example.title, example.category, example::prompt)
+                .setTag("research-example-" + example.id);
+    }
+    private View suggestion(LinearLayout parent, String glyph, String title, String subtitle, java.util.function.Supplier<String> prompt) {
         LinearLayout item = row(); item.setPadding(dp(2), dp(13), dp(2), dp(13)); item.setBackground(MobileUi.touch(this, Color.TRANSPARENT, 12, 0));
         ImageView symbol = icon(glyph, INK, 22); item.addView(symbol); LinearLayout copy = column(); copy.setPadding(dp(14), 0, dp(8), 0);
         copy.addView(text(title, 14, INK)); copy.addView(text(subtitle, 11, MUTED)); item.addView(copy, new LinearLayout.LayoutParams(0, -2, 1)); item.addView(icon("arrow", MUTED, 17));
-        item.setOnClickListener(v -> { input.setText(prompt); input.requestFocus(); input.setSelection(input.length()); }); item.setFocusable(true); transcript.addView(item); divider(transcript);
+        item.setOnClickListener(v -> { input.setText(prompt.get()); input.requestFocus(); input.setSelection(input.length()); }); item.setFocusable(true); parent.addView(item); divider(parent); return item;
     }
 
     private void researchDetails() {

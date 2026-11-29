@@ -30,6 +30,65 @@ final class FrontierUITests: XCTestCase {
         XCTAssertTrue(input.isHittable)
         attach(app, "welcome")
     }
+    func testConversationNavigation() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing", "--ui-navigation-demo", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let scroll = app.scrollViews["conversationScroll"]
+        XCTAssertTrue(scroll.waitForExistence(timeout: 10))
+        let bottom = app.buttons["jumpToLatest"]
+        if bottom.exists { bottom.tap() }
+        XCTAssertTrue(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: bottom)], timeout: 4) == .completed)
+        XCTAssertFalse(app.buttons["messageAnchor-12"].exists)
+        scroll.swipeDown(velocity: .slow)
+        XCTAssertTrue(bottom.exists)
+        let anchor = app.buttons["messageAnchor-11"]
+        XCTAssertTrue(anchor.exists)
+        anchor.tap()
+        XCTAssertEqual(anchor.value as? String, "当前位置", "Tapped question must become the blue mark")
+        let target = scroll.staticTexts["第 11 个问题：如何核对研究结论？"]
+        attach(app, "conversation-message-index")
+        XCTAssertTrue(target.waitForExistence(timeout: 3)); XCTAssertTrue(target.isHittable, "Target frame: \(target.frame); viewport: \(scroll.frame)")
+        scroll.swipeDown(velocity: .slow)
+        let previous = app.buttons["messageAnchor-10"]
+        XCTAssertEqual(previous.value as? String, "当前位置", "Scrolling into the previous reply must change the blue mark")
+        XCTAssertNotEqual(anchor.value as? String, "当前位置")
+        scroll.swipeUp(velocity: .slow)
+        XCTAssertEqual(anchor.value as? String, "当前位置", "Scrolling forward must update the mark again")
+        XCTAssertTrue(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.buttons["messageAnchor-11"])], timeout: 5) == .completed)
+        XCTAssertTrue(bottom.isHittable)
+        bottom.tap()
+        XCTAssertTrue(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: bottom)], timeout: 4) == .completed)
+        XCTAssertEqual(scroll.value as? String, "当前第 12 轮", "Returning to latest must select the last question")
+        scroll.swipeDown(velocity: .slow)
+        let last = app.buttons["messageAnchor-12"]
+        XCTAssertTrue(last.exists); last.tap()
+        attach(app, "conversation-last-reply-mark")
+        XCTAssertEqual(last.value as? String, "当前位置", "Jumping to the last question must select its mark")
+        XCTAssertTrue(scroll.staticTexts["第 12 个问题：如何核对研究结论？"].isHittable)
+        if bottom.exists { bottom.tap() }
+        attach(app, "conversation-returned-to-latest")
+    }
+    func testResearchExamples() {
+        let app = launch()
+        let scroll = app.scrollViews["conversationScroll"]
+        XCTAssertTrue(scroll.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["jumpToLatest"].exists, "Welcome is not a conversation")
+        app.buttons["workMode"].tap()
+        app.buttons["普通对话 · 按需联网"].tap()
+        let example = app.buttons["researchExample-fed"]
+        for _ in 0..<4 { if example.isHittable { break }; scroll.swipeUp(velocity: .slow) }
+        XCTAssertTrue(example.isHittable)
+        attach(app, "research-examples")
+        example.tap()
+        let input = app.descendants(matching: .any)["researchInput"].firstMatch
+        let draft = input.value as? String ?? ""
+        XCTAssertTrue(draft.contains("本次研究基准日：") && draft.contains("支持与反对"))
+        XCTAssertTrue(app.buttons["workMode"].label.contains("普通对话"), "Selecting an example preserves the chosen mode")
+        XCTAssertEqual(scroll.value as? String, "当前第 0 轮", "Selecting an example does not send it")
+        attach(app, "research-example-draft")
+    }
     func testAddGroupsAndSwitchModel() {
         let app = launch()
         app.buttons["模型与设置"].firstMatch.tap()

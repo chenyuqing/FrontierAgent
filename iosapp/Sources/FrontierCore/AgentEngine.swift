@@ -47,12 +47,21 @@ import Foundation
             let names = Set(available.map { $0["function"]["name"].string })
             var emptyTurns = 0
             var imageCapabilityCorrections = 0
+            var webAttempted = false
+            var webCapabilityCorrected = false
             for turn in 0..<(session.mode == .research ? 40 : 16) {
                 try Task.checkCancellation()
                 session.status = "模型正在思考 · 第 \(turn + 1) 轮"; update(session)
                 session.history = Self.trimHistory(session.history)
                 var reply = try await model.complete(history: session.history, system: systemPrompt(), tools: available)
                 try Task.checkCancellation()
+                if reply.calls.isEmpty, names.contains("web_search"), !webAttempted, Self.deniesWebTools(reply.text) {
+                    guard !webCapabilityCorrected else { throw FAError("FA 已提供联网工具，但当前模型未调用。请重试或切换支持工具调用的模型，无需另配搜索密钥。") }
+                    webCapabilityCorrected = true
+                    session.history.append(reply.message)
+                    session.history.append(["role": "system", "content": "本轮 FA 已提供 web_search 和 web_open，由手机内置浏览器执行，无需搜索 API Key。刚才没有联网工具的判断错误。请按原问题请求这些 FA 工具，不要因 Codex 自带搜索关闭或历史能力说明而拒绝；不要编造结果。"])
+                    try checkpoint(); continue
+                }
                 if reply.calls.isEmpty, !imageToolUsed, ImageModelAvailability.isCapabilityDenial(reply.text) {
                     if images != nil, imageCapabilityCorrections == 0 {
                         // Correct a stale capability claim once, before showing it to the user.
@@ -86,6 +95,7 @@ import Foundation
                         let args = try JSONValue(json: call.arguments)
                         guard case .object = args else { throw FAError("工具参数必须是 JSON 对象") }
                         session.status = ToolCatalog.title(call.name); update(session)
+                        if ["web_search", "web_open"].contains(call.name) { webAttempted = true }
                         result = try await execute(call.name, args: args)
                         success = true
                     } catch { result = "操作未完成：" + safeError(error) }
@@ -152,6 +162,10 @@ import Foundation
         if args["offset"] == .null { return 0 }
         guard case .number(let v) = args["offset"], v >= 0, v <= Double(Workspace.maxBytes), v.rounded() == v else { throw FAError("offset 必须为非负整数，请使用 next_offset") }; return Int(v)
     }
+    private static func deniesWebTools(_ text: String) -> Bool {
+        let pattern = #"^(?:抱歉[，,、。!！\s]*)?(?:(?:我|当前|本轮|目前)(?:这里|环境|对话)?(?:没有|无法使用|不能使用)(?:可用的)?(?:联网检索工具|联网工具|网页搜索工具)|没有可用的联网检索工具|我(?:无法|不能)(?:联网|上网|搜索网页)|I (?:cannot|can't) (?:browse the web|access the internet))"#
+        return text.trimmed.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+    }
     private func systemPrompt() throws -> String {
         let date = Date().formatted(.iso8601.year().month().day().dateSeparator(.dash))
         var prompt = """
@@ -161,6 +175,13 @@ import Foundation
         深度研究必须先 research_plan，逐项收集可追溯证据，再 review_research，最后单独调用 finalize_answer。普通文字不能完成研究。联网研究需要至少两个不同查询、两个不同站点的正文证据并覆盖全部研究问题；自行检查来源独立性、时间、矛盾及不确定性。资料研究只根据 inputs/ 资料，禁止把生成报告当作新的原始证据。原文摘录至少 12 字符且必须连续。
         遇到查找困难应换查询或来源。无法解决时在实际尝试后明确局限，以 limited 复核和报告；不要凭空补齐。研究继续时保留已有证据，必要时 extend_research，再次复核并生成新版报告。不得声称可以长期在后台运行。
         """
+        if session.mode != .research || session.scope == .web {
+            prompt += "\n本轮已提供 web_search 和 web_open，FA 在手机内置浏览器中执行，无需另配搜索 API Key。即使 Codex 自带搜索关闭，也可通过 FA 工具联网。以本轮工具列表为准，不沿用历史消息中“没有联网工具”的旧判断；真实调用失败才说明具体原因。"
+            prompt += session.mode == .chat
+                ? "普通对话按需联网：用户明确要求查找、核实，或问题涉及时效信息、你不确定的事实时，主动检索并阅读来源；日常聊天、改写、翻译和稳定常识无需搜索。"
+                : "联网问答/研究优先实际检索外部事实，先 web_search 再 web_open，依据正文回答。"
+            prompt += "联网回答附实际访问的来源 URL；普通对话无需强制研究计划、证据笔记或报告。不得把搜索片段当作已阅读全文。"
+        } else { prompt += "\n本次为资料研究，未开放网页工具，只根据导入资料回答。" }
         if let notebook = session.notebook { prompt += "\n当前持久研究笔记（真实工具收集）：\n" + (try notebook.context()) }
         prompt += """
 

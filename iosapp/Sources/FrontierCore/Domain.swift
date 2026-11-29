@@ -3,6 +3,7 @@ import Foundation
 public enum WorkMode: String, Codable, CaseIterable, Sendable {
     case chat, web, research
     public var title: String { switch self { case .chat: "普通对话"; case .web: "联网问答"; case .research: "深度研究" } }
+    public var detail: String { switch self { case .chat: "按需联网"; case .web: "优先查证"; case .research: "计划、证据与报告" } }
 }
 public enum ResearchScope: String, Codable, CaseIterable, Sendable {
     case web, documents

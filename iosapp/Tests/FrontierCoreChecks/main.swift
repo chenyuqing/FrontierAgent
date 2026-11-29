@@ -183,6 +183,8 @@ let passage = "This is a verified source passage with enough continuous characte
     for i in stride(from: 0, to: trimmed.count, by: 2) { try t.expect(trimmed[i]["tool_calls"].array[0]["id"] == trimmed[i + 1]["tool_call_id"], "工具 ID 仍匹配") }
     try await providerChecks(t, store: store)
     try await retryChecks(t, store: store)
+    try await webChatChecks(t, store: store)
+    try exampleChecks(t)
     print("PASS: \(t.count) native core checks; no external model calls or credentials used.")
 }
 do { try await main() } catch { print("FAIL: \(error.localizedDescription)"); exit(1) }

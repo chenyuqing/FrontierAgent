@@ -60,8 +60,8 @@ def main() -> None:
     run(tools / "aapt2", "compile", "--dir", mathlib / "res", "-o", build / "math-resources.zip")
     run(tools / "aapt2", "link", "-o", build / "resources.apk", "-I", android_jar,
         "--manifest", build / "AndroidManifest.xml", "--java", build / "generated",
-        "--extra-packages", "ru.noties.jlatexmath", "--auto-add-overlay", "--min-sdk-version", "26", "--target-sdk-version", "35", "--version-code", "8",
-        "--version-name", "0.6.1", "-A", root / "app/src/main/assets", "-A", mathlib / "assets", build / "resources.zip", "-R", build / "math-resources.zip")
+        "--extra-packages", "ru.noties.jlatexmath", "--auto-add-overlay", "--min-sdk-version", "26", "--target-sdk-version", "35", "--version-code", "9",
+        "--version-name", "0.6.2", "-A", root / "app/src/main/assets", "-A", mathlib / "assets", build / "resources.zip", "-R", build / "math-resources.zip")
     sources = sorted((root / "app/src/main/java").rglob("*.java")) + sorted((build / "generated").rglob("*.java"))
     run(jdk / "bin/javac", "-encoding", "UTF-8", "-source", "17", "-target", "17",
         "-classpath", f"{android_jar}{os.pathsep}{mathlib / 'classes.jar'}", "-d", build / "classes", *sources)
@@ -82,7 +82,7 @@ def main() -> None:
             "-validity", "10000", "-dname", "CN=FrontierAgent Local Development")
         keystore.chmod(0o600)
     suffix = "-" + abis[0] if len(abis) == 1 else ""
-    output = root / "dist" / f"FrontierAgent-android-0.6.1{suffix}.apk"
+    output = root / "dist" / f"FrontierAgent-android-0.6.2{suffix}.apk"
     output.parent.mkdir(exist_ok=True)
     run(tools / "apksigner", "sign", "--ks", keystore, "--ks-key-alias", "fa-development",
         "--ks-pass", "pass:android", "--key-pass", "pass:android", "--out", output, build / "aligned.apk")

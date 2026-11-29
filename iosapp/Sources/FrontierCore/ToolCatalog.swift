@@ -14,7 +14,7 @@ public enum ToolCatalog {
             tool("write_file", "保存新的文本文件，不覆盖已有文件。研究报告须通过 finalize_answer", ["path": string("outputs/ 相对文件路径"), "content": string("完整正文")], ["path", "content"]),
             tool("set_plan", "更新用户可见的当前工作计划", ["content": string("简洁计划")], ["content"])
         ]
-        if mode == .web || mode == .research && scope == .web {
+        if mode != .research || scope == .web {
             result += [tool("web_search", "通过设备浏览器查找公开网页。结果片段不能作为证据", ["query": string("检索词，建议从不同角度检索")], ["query"]), tool("web_open", "实际打开 HTTPS 来源并分页读取正文，研究模式返回 source_id", ["url": string("公开 HTTPS 网页"), "offset": offset], ["url"])]
         }
         if mode == .research {

@@ -36,6 +36,8 @@ public final class CoreSmoke {
     }
     public static void main(String[] args) throws Exception {
         assertions += ParityChecks.run();
+        assertions += WebChatChecks.run();
+        assertions += ExampleChecks.run();
         assertions += ReplyChecks.run();
         assertions += ResearchChecks.run();
         assertions += DocumentChecks.run();

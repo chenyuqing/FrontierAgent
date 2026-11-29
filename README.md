@@ -8,7 +8,7 @@
 由 [chenyuqing](https://github.com/chenyuqing) 维护。保留上游 Python/TUI 框架，新增原生
 macOS、Windows、Android 和 iOS 客户端、Codex CLI 接入及移动端研究流程。本仓库不代表 ApodexAI 官方发行版。
 
-[下载 Release：Android / Mac / Windows](https://github.com/chenyuqing/FrontierAgent/releases/tag/mobile-v0.6.1) · [安卓使用与构建](androidapp/README.md) · [iOS 使用与构建](iosapp/README.md) · [Mac 安装说明](macapp/README.md) ·
+[下载 Release：Android / Mac / Windows](https://github.com/chenyuqing/FrontierAgent/releases) · [安卓使用与构建](androidapp/README.md) · [iOS 使用与构建](iosapp/README.md) · [Mac 安装说明](macapp/README.md) ·
 [开发日志](DEVLOG.md) · [验证记录](docs/mobile/VERIFICATION.md) ·
 [贡献指南](CONTRIBUTING.md) · [上游说明](README.upstream.md)
 
@@ -18,8 +18,8 @@ macOS、Windows、Android 和 iOS 客户端、Codex CLI 接入及移动端研究
 
 | 平台 | 当前状态 | 最低要求 | 模型调用 |
 | --- | --- | --- | --- |
-| Android | **0.6.1**，原生 Java UI；模拟器验证 | Android 8.0 / API 26，64 位 ARM64 或 x86_64 | Chat Completions / Responses；设备内官方 Codex CLI 0.172.0 |
-| iOS / iPadOS | **0.2.4 (6)**，原生 SwiftUI；本版模拟器验证，旧版已在 iPhone 真机安装 | iOS 17，ARM64 | Chat Completions、Responses；设备内 Codex CLI 0.130.0 |
+| Android | **0.6.2**，原生 Java UI；模拟器验证 | Android 8.0 / API 26，64 位 ARM64 或 x86_64 | Chat Completions / Responses；设备内官方 Codex CLI 0.172.0 |
+| iOS / iPadOS | **0.2.5 (8)**，原生 SwiftUI；已在 iPhone 真机覆盖安装 | iOS 17，ARM64 | Chat Completions、Responses；设备内 Codex CLI 0.130.0 |
 | macOS | **0.1.1 DMG**，原生 SwiftUI 客户端及 Python 桥接 | Apple Silicon，macOS 14+；另需本机 Python 3.12+ 环境 | 可配置模型；本机 Codex CLI |
 | Windows | **0.1.0 预览版**，原生 WPF；安装程序 / 便携 ZIP | Windows 10/11 x64、WSL2；另需 WSL 内 FA Python 环境 | 可配置模型；WSL 内 Codex CLI |
 | 桌面终端 | 上游 TUI + 本分支扩展 | Python 3.12+；macOS / Linux | 可配置模型；独立 `run-codex.sh` 入口 |
@@ -30,7 +30,8 @@ Git 保存源码、构建脚本与验证摘要，Android APK、Mac DMG 和 Windo
 
 ## 手机端能做什么
 
-- **三种模式**：普通对话、联网问答、深度研究。
+- **三种模式**：普通对话按需联网，联网问答优先查证，深度研究整理计划、证据和报告。移动端内置网页查找与正文读取，无需单独配置搜索 API Key。
+- **研究示例**：首页精选宏观经济、AI 架构和政策追踪，展开可见两个医学专题；参考 Apodex 示例并调整问题范围。点击填入可编辑草稿，按当地日期生成时间范围，保留当前模式，用户发送后才开始任务。
 - **有状态研究**：拆分问题 → 搜索/阅读原文 → 保存摘录和证据 → 检查缺口 → 生成带引用报告。
   普通文字总结不能直接冒充研究完成；证据不足会明确说明局限。
 - **资料研究**：导入 UTF-8 文本、Markdown、CSV、JSON；支持文件检索、长文分段阅读、继续深化和报告版本。
@@ -40,15 +41,18 @@ Git 保存源码、构建脚本与验证摘要，Android APK、Mac DMG 和 Windo
 
 两端主要操作已对齐，系统后台能力仍有区别：
 
-| 功能 | Android 0.6.1 | iOS 0.2.4 |
+| 功能 | Android 0.6.2 | iOS 0.2.5 |
 | --- | --- | --- |
 | 深度研究、证据、报告、继续深化 | 支持 | 支持 |
+| 普通对话按需联网 | 支持 FA 搜索与正文读取，直接接口 / CLI 均可调用 | 同左 |
+| 研究示例 | 三个精选＋两个医学专题，日期动态生成 | 同左 |
 | 失败后恢复 | 切换模型后点“重试上次请求”，保留原问题与研究进度 | 同左 |
 | 多模型组与首页切换 | 对话 / 生图各自多个组；首页只显示各组保存选定的模型 | 同左 |
 | 服务商模型列表 | 只手动获取，也可直接填写；打开和切换不请求 | 同左 |
 | 对话生图 | 独立 Images Generations；自动检查配置，图片预览/导出/分享 | 同左 |
 | 极高推理 | Chat Completions / Responses / CLI 传递 `xhigh` | 同左 |
 | 数学与表格 | 原生 LaTeX 公式、对齐表格、横向滚动；保留原文 | 同左 |
+| 对话定位 | 滑动显示用户消息刻度，蓝点跟随阅读轮次，点击跳转，停下自动隐藏；一键回到底部 | 同左 |
 | 复制消息 | 发送内容、回复均有“复制”，保留完整原文 | 同左 |
 | 退到桌面 | 前台服务继续运行，显示任务通知 | iOS 26+ 申请持续执行；获准后可继续，旧系统只有短时保护 |
 | 自适应界面 | 手机 / 平板 / 横屏；模拟器验证 | iPhone / iPad 布局；iPad 验证待补 |
