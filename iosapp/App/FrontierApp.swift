@@ -73,7 +73,25 @@ struct FrontierApp: App {
         model = AppModel()
         #endif
     }
-    var body: some Scene { WindowGroup { FrontierRootView(model: model) } }
+    var body: some Scene {
+        WindowGroup {
+            FrontierRootView(model: model)
+                #if DEBUG
+                .task {
+                    let args = ProcessInfo.processInfo.arguments
+                    if args.contains("--ui-testing") && args.contains("--ui-browser-demo") {
+                        let paragraphs = (1...40).map { "<p>网页段落 \($0)：滑动后仍然可以阅读原始资料，核对来源与结论。</p>" }.joined()
+                        model.browser.view.loadHTMLString("""
+                        <!doctype html><html lang="zh"><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>网页手势验收</title>
+                        <style>body{font:20px -apple-system;padding:20px}p{margin:32px 0}button{font:inherit;padding:16px}</style></head><body>
+                        <h1>网页滚动测试</h1><button onclick="this.textContent='网页点击成功'">点击网页按钮</button>
+                        \(paragraphs)<p>已到网页底部</p></body></html>
+                        """, baseURL: URL(string: "https://browser-fixture.invalid"))
+                    }
+                }
+                #endif
+        }
+    }
 }
 
 #if DEBUG

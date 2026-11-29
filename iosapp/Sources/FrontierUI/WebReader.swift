@@ -4,7 +4,21 @@ import SwiftUI
 import FrontierCore
 
 @MainActor @Observable public final class WebReader: NSObject, WebReading, WKNavigationDelegate {
-    public let view: WKWebView
+    // AppModel is created in App.init, before UIApplication has installed its
+    // gesture environment. Create UIKit/WebKit views only when a surface or an
+    // actual web operation first needs them, then retain the same page.
+    @ObservationIgnored private var loadedView: WKWebView?
+    public var view: WKWebView {
+        if let loadedView { return loadedView }
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+        let webView = WKWebView(frame: .zero, configuration: configuration)
+        webView.navigationDelegate = self
+        webView.allowsBackForwardNavigationGestures = true
+        loadedView = webView
+        return webView
+    }
     public private(set) var address = ""
     public private(set) var title = "资料浏览"
     public private(set) var busy = false
@@ -12,16 +26,9 @@ import FrontierCore
     private var navigation: WKNavigation?
     private var generation = UUID()
     private var timeout: Task<Void, Never>?
-    public override init() {
-        let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .nonPersistent()
-        configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
-        view = WKWebView(frame: .zero, configuration: configuration)
-        super.init(); view.navigationDelegate = self
-        view.allowsBackForwardNavigationGestures = true
-    }
+    public override init() { super.init() }
     public func cancel() {
-        generation = UUID(); view.stopLoading(); timeout?.cancel(); timeout = nil
+        generation = UUID(); loadedView?.stopLoading(); timeout?.cancel(); timeout = nil
         let current = continuation; continuation = nil; navigation = nil; busy = false
         current?.resume(throwing: CancellationError())
     }

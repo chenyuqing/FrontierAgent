@@ -89,6 +89,30 @@ final class FrontierUITests: XCTestCase {
         XCTAssertEqual(scroll.value as? String, "当前第 0 轮", "Selecting an example does not send it")
         attach(app, "research-example-draft")
     }
+    func testBrowserTouchAndScroll() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing", "--ui-browser-demo", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        app.tabBars.buttons["浏览"].tap()
+        let page = app.webViews.firstMatch
+        let button = page.buttons["点击网页按钮"]
+        XCTAssertTrue(button.waitForExistence(timeout: 15))
+        button.tap()
+        XCTAssertTrue(page.buttons["网页点击成功"].waitForExistence(timeout: 3))
+        let bottom = page.staticTexts["已到网页底部"]
+        for _ in 0..<16 { if bottom.isHittable { break }; page.swipeUp(velocity: .slow) }
+        XCTAssertTrue(bottom.isHittable, "A real touch gesture must scroll the document to its end")
+        attach(app, "browser-scrolled-to-bottom")
+        app.tabBars.buttons["研究"].tap()
+        XCTAssertTrue(app.scrollViews["conversationScroll"].exists)
+        app.tabBars.buttons["浏览"].tap()
+        XCTAssertTrue(bottom.isHittable, "The same page and scroll position survive a tab switch")
+        for _ in 0..<16 { if page.buttons["网页点击成功"].isHittable { break }; page.swipeDown(velocity: .slow) }
+        XCTAssertTrue(page.buttons["网页点击成功"].isHittable)
+        XCTAssertEqual(app.state, .runningForeground)
+        attach(app, "browser-returned-to-top")
+    }
     func testDeleteConversation() {
         let app = launch(demo: true)
         let history = app.buttons["研究历史"]

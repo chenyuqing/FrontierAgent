@@ -19,7 +19,7 @@ macOS、Windows、Android 和 iOS 客户端、Codex CLI 接入及移动端研究
 | 平台 | 当前状态 | 最低要求 | 模型调用 |
 | --- | --- | --- | --- |
 | Android | **0.6.2**，原生 Java UI；模拟器验证 | Android 8.0 / API 26，64 位 ARM64 或 x86_64 | Chat Completions / Responses；设备内官方 Codex CLI 0.172.0 |
-| iOS / iPadOS | **0.2.5 (9)**，原生 SwiftUI；已在 iPhone 真机覆盖安装 | iOS 17，ARM64 | Chat Completions、Responses；设备内 Codex CLI 0.130.0 |
+| iOS / iPadOS | **0.2.5 (10)**，原生 SwiftUI；已在 iPhone 真机覆盖安装 | iOS 17，ARM64 | Chat Completions、Responses；设备内 Codex CLI 0.130.0 |
 | macOS | **0.1.1 DMG**，原生 SwiftUI 客户端及 Python 桥接 | Apple Silicon，macOS 14+；另需本机 Python 3.12+ 环境 | 可配置模型；本机 Codex CLI |
 | Windows | **0.1.0 预览版**，原生 WPF；安装程序 / 便携 ZIP | Windows 10/11 x64、WSL2；另需 WSL 内 FA Python 环境 | 可配置模型；WSL 内 Codex CLI |
 | 桌面终端 | 上游 TUI + 本分支扩展 | Python 3.12+；macOS / Linux | 可配置模型；独立 `run-codex.sh` 入口 |
