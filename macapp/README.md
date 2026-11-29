@@ -23,6 +23,10 @@ uv sync --frozen
 可以直接选择原目录。Codex 接口需要另行配置本机官方 CLI；终端入口仍为 `run-codex.sh`。
 GUI 调用 Python 桥接，不通过 `run.sh` 启动。
 
+Settings 下方新增浏览器选项：默认优先使用本机 ego-browser，可手动「检查安装」并设置
+自定义命令路径。浏览器另行安装；修改从下次新建或恢复会话生效。
+详细行为与 Windows 调用层范围见 [桌面浏览器接入](../docs/desktop-browser.md)。
+
 本版只有 ad-hoc 签名，未经过 Apple 公证。首次打开若被阻止，核对来源后可按
 [Apple 说明](https://support.apple.com/102445)在「系统设置 → 隐私与安全性」选择
 「仍要打开」。不需要禁用 Gatekeeper；受管理设备可能禁止例外。
@@ -55,6 +59,7 @@ bash macapp/Scripts/dmg.sh release
 - 应用运行时依赖本机 Python 环境，尚不是无需配置的独立安装包。
 - Intel、其他 Mac 和最低 macOS 14 真机尚未覆盖本次验证。
 
-2026-11-29：Apple Silicon / macOS 27.2.1 / Xcode 27.2 上通过 97 项核心检查及
+2026-11-29：Apple Silicon / macOS 27.2.1 / Xcode 27.2 上通过 100 项核心检查及
 3 项真实 Python 子进程检查；真实模型请求未启用。DMG 镜像、包内签名、ARM64 架构、
-首次启动设置界面与正常退出已检查。本机验证不代表 Apple 公证或所有 Mac 均已测试。
+首次启动设置界面与正常退出已检查。FA 工具实调本机 ego-browser 成功读取网页；
+浏览器调用层及权限/提示词测试通过 33 项。本机验证不代表 Apple 公证或所有 Mac 均已测试。

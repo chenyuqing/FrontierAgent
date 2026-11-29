@@ -1,0 +1,39 @@
+# 桌面 ego-browser 接入
+
+macOS 原生客户端通过 FA 的 Python 工具调用本机 `ego-browser`，无需复制浏览器到安装包。
+联网研究默认先用 ego lite 搜索、打开来源、提取证据；确实不可用时说明原因后使用其他检索工具。
+普通对话不需要启动浏览器。登录、验证码或用户接管需要人工处理，不绕过这些状态。
+
+## Mac
+
+1. 安装并打开 ego lite，完成其首次设置，使 `ego-browser` 命令可用。
+2. FA 的 Settings 下方可选择「联网研究优先使用 ego-browser」。默认开启。
+3. 点击「检查安装」手动读取当前版本指南；不会自动请求模型列表或创建网页。
+4. 默认查找用户的 `~/.local/bin/ego-browser` 和 PATH；非默认安装可填写命令绝对路径。
+5. 修改后新建或恢复会话，配置会传给研究引擎。读取指南成功只确认 CLI 可用，真实网页操作
+   仍需要 ego lite 正常运行。若选择了旧 FA 仓库，请先更新源码与 Python 环境。
+
+研究引擎每次按本机安装版本读取 skill，使用同一 TaskSpace 完成一项研究；网页内容仅作证据。
+调用仍经过 FA 既有权限审批。调用浏览器的进程不会收到模型 API Key 或 Codex 登录目录。
+
+## Windows 调用层
+
+**目前尚未交付 Windows 原生 FA 客户端或 EXE/MSI。** 现有共享调用层已经适配 Windows，
+可以供后续 Windows 客户端使用；这不代表整个桌面 Python 工具链已完成 Windows 移植。
+
+安装 ego lite Windows 版并完成首次设置后，重启调用它的终端或 FA，使新 PATH 生效。
+支持 PATH 中的 `ego-browser.exe`、`.cmd` / `.bat` 入口，或用
+`FRONTIER_AGENT_EGO_BROWSER_BIN` 指定完整命令路径。脚本通过标准输入传递；批处理入口只
+通过系统 cmd.exe 启动固定子命令，模型 JavaScript 不拼入 shell 命令。
+保留 Windows 所需的用户目录变量；超时/取消时终止启动器及其子进程。
+
+可在项目根目录使用 Python 3.12+ 手动检查（仅此检查模块不需要安装项目依赖）：
+
+```powershell
+python -m frontier_agent.infra.ego_browser_runtime --check
+```
+
+GitHub Actions 的 `Desktop browser transport` 在 macOS 与 Windows runner 上执行实际
+子进程测试，包括带空格、`&`、`%` 的路径、中文脚本、环境隔离、取消和超时。
+测试使用本地 fixture，不安装或登录真实 Windows ego lite，因此实际 Windows 浏览器和
+完整 Windows FA 界面仍需后续验收。没有实体 Windows 电脑也可运行这些云端检查。

@@ -17,6 +17,7 @@ runModelConfigTests(runner)
 runModelFetcherTests(runner)
 runSessionTests(runner)
 runPermissionModeTests(runner)
+runBrowserPreferencesTests(runner)
 runIntegrationTests(runner)
 
 exit(runner.finish())

@@ -44,6 +44,9 @@ public final class AppModel {
     public var leftSidebarVisible = true
     public var rightSidebarVisible = true
     public var textScale: Double = 1.0
+    public var browserPreferences: BrowserPreferences {
+        didSet { browserPreferences.save(to: defaults) }
+    }
 
     // MARK: - Composition
 
@@ -108,6 +111,7 @@ public final class AppModel {
     ) {
         self.store = store
         self.defaults = defaults
+        self.browserPreferences = BrowserPreferences(defaults: defaults)
         self.modelStore = ModelProfileStore(defaults: defaults)
         self.permissionStore = PermissionModeStore(defaults: defaults)
         restorePreferences()
@@ -339,6 +343,10 @@ public final class AppModel {
         stopSession()
 
         let selection = resolvedSelection()
+        var environment = selection.map { provider, model in
+            provider.environmentOverlay(model: model)
+        } ?? [:]
+        environment.merge(browserPreferences.environmentOverlay) { _, new in new }
         let configuration = AgentProcess.Configuration(
             location: location,
             workingDirectory: workingDirectory,
@@ -348,9 +356,7 @@ public final class AppModel {
             model: selection?.1.modelID,
             resumeSessionID: sessionID,
             permissionMode: permissionMode,
-            environmentOverlay: selection.map { provider, model in
-                provider.environmentOverlay(model: model)
-            } ?? [:]
+            environmentOverlay: environment
         )
         let process = AgentProcess(configuration: configuration)
         self.process = process

@@ -5,6 +5,8 @@ struct SettingsView: View {
     @Bindable var model: AppModel
     @State private var selectedProviderID: UUID?
     @State private var editingProvider: ModelProvider?
+    @State private var browserCheck = ""
+    @State private var checkingBrowser = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -16,6 +18,8 @@ struct SettingsView: View {
                     .frame(minWidth: 380)
             }
 
+            Divider()
+            browserSettings
             Divider()
             footer
         }
@@ -31,6 +35,43 @@ struct SettingsView: View {
     }
 
     // MARK: - Provider List
+
+    private var browserSettings: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle("联网研究优先使用 ego-browser", isOn: $model.browserPreferences.prefersEgo)
+            Text("使用本机安装的 ego lite 浏览器查找资料、打开来源。更改从下次新建或恢复会话生效。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if model.browserPreferences.prefersEgo {
+                HStack {
+                    TextField("命令路径（留空自动查找）", text: $model.browserPreferences.executablePath)
+                        .textFieldStyle(.roundedBorder)
+                    Button(checkingBrowser ? "检测中…" : "检查安装") {
+                        guard let root = model.location?.repositoryRoot else {
+                            browserCheck = "请先选择 FA 运行环境。"
+                            return
+                        }
+                        checkingBrowser = true
+                        browserCheck = ""
+                        Task {
+                            browserCheck = await model.browserPreferences.check(repositoryRoot: root)
+                            checkingBrowser = false
+                        }
+                    }
+                    .disabled(checkingBrowser)
+                }
+                Text("遇到登录、验证码或浏览器接管时会等待你操作；未安装时会说明原因并使用其他检索工具。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if !browserCheck.isEmpty {
+                Text(browserCheck).font(.caption).textSelection(.enabled)
+            }
+        }
+        .padding(12)
+        .onChange(of: model.browserPreferences.executablePath) { _, _ in browserCheck = "" }
+        .onChange(of: model.browserPreferences.prefersEgo) { _, _ in browserCheck = "" }
+    }
 
     private var providerList: some View {
         VStack(spacing: 0) {

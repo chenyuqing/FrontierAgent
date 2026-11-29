@@ -1,0 +1,26 @@
+name: Desktop browser transport
+on:
+  push:
+    branches: [main]
+    paths: ['frontier_agent/infra/ego_browser_runtime.py', 'tests/test_ego_browser_transport.py', '.github/workflows/desktop-browser-checks.yml']
+  pull_request:
+    paths: ['frontier_agent/infra/ego_browser_runtime.py', 'tests/test_ego_browser_transport.py', '.github/workflows/desktop-browser-checks.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  transport:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pytest==8.3.5 pytest-asyncio==0.25.3
+      - name: Actual subprocess transport (no model or browser account)
+        run: python -m pytest -q tests/test_ego_browser_transport.py

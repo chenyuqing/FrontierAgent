@@ -2,21 +2,15 @@
 
 from __future__ import annotations
 
-import asyncio
 import os
-import shutil
-import signal
-import threading
-from collections.abc import Mapping
-from contextlib import suppress
-from pathlib import Path
 from typing import Literal
 
 from frontier_agent.core.tool import tool
+from frontier_agent.infra.ego_browser_runtime import ADMISSION as _ADMISSION  # noqa: F401
+from frontier_agent.infra.ego_browser_runtime import ego_browser_executable
+from frontier_agent.infra.ego_browser_runtime import invoke as _invoke
 
-_ADMISSION = threading.Lock()
 _GUIDE_PAGE_CHARS = 10_000
-_CHILD_ENV_KEYS = ("PATH", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "SYSTEMROOT", "TEMP")
 
 
 def ego_browser_enabled() -> bool:
@@ -27,54 +21,6 @@ def ego_browser_enabled() -> bool:
         and os.environ.get("APODEX_IN_CONTAINER") != "1"
         and os.environ.get("FRONTIER_AGENT_BROWSER", "ego").strip().lower() == "ego"
     )
-
-
-def ego_browser_executable(environ: Mapping[str, str] | None = None) -> str | None:
-    env = os.environ if environ is None else environ
-    configured = env.get("FRONTIER_AGENT_EGO_BROWSER_BIN", "").strip()
-    if configured:
-        return shutil.which(configured, path=env.get("PATH", ""))
-    home = Path(env.get("FRONTIER_AGENT_EGO_BROWSER_HOME") or env.get("HOME") or Path.home())
-    candidates = (str(home / ".local" / "bin" / "ego-browser"), "ego-browser")
-    for candidate in candidates:
-        if found := shutil.which(candidate, path=env.get("PATH", "")):
-            return found
-    return None
-
-
-def _child_environment() -> dict[str, str]:
-    # The CLI connects to the installed browser. Never forward model/API secrets.
-    env = {key: os.environ[key] for key in _CHILD_ENV_KEYS if key in os.environ}
-    env["HOME"] = os.environ.get("FRONTIER_AGENT_EGO_BROWSER_HOME") or str(Path.home())
-    return env
-
-
-async def _invoke(executable: str, action: str, script: str, timeout_s: int) -> str:
-    proc: asyncio.subprocess.Process | None = None
-    async with asyncio.timeout(timeout_s):
-        while not _ADMISSION.acquire(blocking=False):
-            await asyncio.sleep(0.1)
-        try:
-            proc = await asyncio.create_subprocess_exec(
-                executable, "skill" if action == "skill" else "nodejs",
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                env=_child_environment(),
-                start_new_session=True,
-            )
-            stdout, stderr = await proc.communicate(script.encode() if action == "run" else b"")
-            output = stdout.decode("utf-8", errors="replace")
-            diagnostics = stderr.decode("utf-8", errors="replace")
-            if proc.returncode:
-                return f"ego-browser failed (exit {proc.returncode}).\n{output}\n{diagnostics}"
-            return output + (f"\n{diagnostics}" if diagnostics else "")
-        finally:
-            if proc is not None and proc.returncode is None:
-                with suppress(ProcessLookupError):
-                    os.killpg(proc.pid, signal.SIGKILL)
-                await proc.wait()
-            _ADMISSION.release()
 
 
 @tool

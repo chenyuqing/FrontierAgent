@@ -103,6 +103,8 @@ FRONTIER_AGENT_CODEX_MODEL=your-model-id ./run-codex.sh
 
 Codex 入口要求本机官方 CLI 已配置；应显式选择自己可用的模型。桌面资料检索优先使用 ego-browser，
 配置和限制见 [桌面文档](apodex/README.md)。其他上游安装方式见 [文档索引](docs/README.md)。
+Mac Settings 提供 ego-browser 偏好、手动检测与路径设置；Windows 共享调用层已适配，
+但尚无 Windows 原生安装包。具体范围见 [桌面浏览器接入](docs/desktop-browser.md)。
 
 ## 项目结构
 
@@ -123,7 +125,7 @@ CHANGELOG.md       保留的上游发布记录
 
 - Android：157 项核心、35 项真实组件检查、8 组屏幕/字体共 621 项界面断言通过。真实安卓设备及旧系统仍待验证。
 - iOS：146 项核心、82 项 CLI/转发、27 项设置检查；iPhone 真机通过重试、发送/回复复制与短时后台测试，并完成 Release 安装。
-- macOS：97 项核心和 3 项真实子进程检查通过；DMG 验证与范围见 [Mac 说明](macapp/README.md)。
+- macOS：100 项核心和 3 项真实子进程检查通过；DMG 验证与范围见 [Mac 说明](macapp/README.md)。
 - 大部分移动模型测试使用固定响应，不消耗真实模型额度；历史真实 CLI 测试和具体边界见 [验证记录](docs/mobile/VERIFICATION.md)。
 - 后续计划：iPad/真机安卓适配验证、发布签名与分发流程、更多文件格式。
 
