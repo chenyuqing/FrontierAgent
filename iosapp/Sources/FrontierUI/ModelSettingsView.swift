@@ -5,6 +5,12 @@ struct SettingsView: View {
     @Bindable var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @ViewState<ModelGroup?> private var editing = nil
+    private var appVersion: String {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "开发版本"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+        let buildLabel = build.map { " (\($0))" } ?? ""
+        return "Frontier · \(version)\(buildLabel) · Native"
+    }
     var body: some View {
         NavigationStack {
             Form {
@@ -28,7 +34,7 @@ struct SettingsView: View {
                     Label("对话模型负责理解请求和调用工具", systemImage: "bubble.left.and.bubble.right")
                     Label("生图模型负责画图，图片保存在当前会话", systemImage: "photo.artframe")
                     Text("生图使用兼容 Images Generations 的接口；每个模型组的 API Key 独立保存在设备钥匙串。获取模型列表不代表模型支持工具调用或画图。").font(.footnote).foregroundStyle(.secondary)
-                    Text("Frontier · 0.2.3 · Native").font(.caption).foregroundStyle(.secondary)
+                    Text(appVersion).font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("appVersion")
                 }
             }.formStyle(.grouped).navigationTitle("模型与设置")
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("关闭") { dismiss() } } }

@@ -8,7 +8,8 @@ WKWebView 只用于访问资料网页。模型仍需联网访问用户配置的�
 与 Mac 共用 `shared/FrontierRichText`，通过 SwiftUI / SwiftMath 原生显示行内和独立 LaTeX 公式。
 表格各列宽度一致、遵守对齐标记、补齐缺列，长表和独立长公式可横向滚动。
 代码保留空白，复制保留完整源文。数学渲染不依赖 WKWebView、CDN 或在线服务。
-本版在 iPhone 模拟器检查实际聊天页面；未将本版安装到个人 iPhone，也未发布 TestFlight。
+本版在 iPhone 模拟器检查实际聊天页面，并已在 iPhone 真机覆盖安装、启动；未发布 TestFlight。
+设置页版本号与构建号自动读取安装包信息，避免升级后仍显示旧版文字。
 
 ## 复制消息与后台运行（0.2.3）
 
