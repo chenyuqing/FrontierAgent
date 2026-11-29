@@ -127,4 +127,6 @@ async def check_installation() -> dict[str, str | bool]:
 if __name__ == "__main__":
     if sys.argv[1:] != ["--check"]:
         raise SystemExit("Usage: python -m frontier_agent.infra.ego_browser_runtime --check")
-    print(json.dumps(asyncio.run(check_installation()), ensure_ascii=False))
+    # Windows GUI parents can capture stdout using a legacy code page. Keep the
+    # wire JSON ASCII; JSON decoders restore the Chinese status text unchanged.
+    print(json.dumps(asyncio.run(check_installation()), ensure_ascii=True))

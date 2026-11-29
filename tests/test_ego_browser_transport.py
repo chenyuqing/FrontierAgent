@@ -86,6 +86,18 @@ async def test_manual_installation_check(launcher):
     assert result["path"] == str(launcher)
 
 
+async def test_probe_entrypoint_works_with_legacy_stdout_encoding(launcher):
+    env = dict(os.environ, PYTHONIOENCODING="ascii")
+    process = await asyncio.create_subprocess_exec(
+        sys.executable, "-m", "frontier_agent.infra.ego_browser_runtime", "--check",
+        env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+    )
+    stdout, stderr = await process.communicate()
+    assert process.returncode == 0, stderr.decode("utf-8", errors="replace")
+    result = json.loads(stdout.decode("ascii"))
+    assert result["available"] is True and "已就绪" in result["message"]
+
+
 @pytest.mark.parametrize("cancel", [False, True])
 async def test_timeout_and_cancel_reap_child(launcher, tmp_path, cancel):
     pidfile = tmp_path / "child.pid"
