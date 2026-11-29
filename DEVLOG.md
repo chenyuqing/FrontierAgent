@@ -11,6 +11,12 @@
 
 ## 2026-11-29
 
+### 最新 Release 补齐 Windows 下载
+
+在 `mobile-v0.6.2` 附件中补充 Windows 0.1.0 x64 安装版 EXE 与便携版 ZIP，
+沿用上一版原文件，核对大小及 GitHub SHA-256，并更新校验清单和发布说明。
+Windows 仍是需要 WSL2 的 0.1.0 预览版，本次仅补齐下载入口，没有更新桌面功能或移动标签。
+
 ### iOS 网页触摸闪退（0.2.5 build 10）
 
 真机 build 9 打开 GitHub Releases 后滑动回到桌面；两份崩溃记录均为主线程

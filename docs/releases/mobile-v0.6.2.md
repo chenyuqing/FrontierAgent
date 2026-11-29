@@ -15,6 +15,8 @@ iOS：源码与构建脚本已更新，0.2.5 (10) 已在维护者 iPhone 覆盖�
 
 验证：Android 175 核心、23 导航/示例、9 删除操作、23 富文本检查；200% 字体小屏和平板各 77 项 UI 断言。iOS 170 核心、82 CLI/转发、27 设置、16 阅读位置、36 共享富文本检查、6 项删除状态检查与 4 项模拟器 UI 测试通过（含网页点击、双向滚动和切换标签）。未调用付费模型，本轮网络引擎使用 fixture；真实服务商、最低系统、iPad 和安卓真机仍有验证限制。完整记录见仓库 `docs/mobile/VERIFICATION.md`。
 
-Mac 0.1.1 DMG 与 Windows 0.1.0 安装程序继续从 [上一版桌面资源](https://github.com/chenyuqing/FrontierAgent/releases/tag/mobile-v0.6.1) 下载，本次没有更新桌面安装包。
+Windows 0.1.0 预览版已补充到本页 Assets：`FrontierAgent-windows-0.1.0-x64-Setup.exe` 为安装版，`FrontierAgent-windows-0.1.0-x64.zip` 为便携版。支持 Windows 10/11 x64，需要 WSL2 和研究依赖。这两个附件与上一版发布的文件及 SHA-256 一致，本次仅补齐下载入口，Windows 尚未同步本次移动端新增功能。
+
+Mac 0.1.1 DMG 继续从 [上一版桌面资源](https://github.com/chenyuqing/FrontierAgent/releases/tag/mobile-v0.6.1) 下载。
 
 附 JLaTeXMath Android 0.2.0 对应源码及 SHA-256 校验文件；上游归属和许可证见仓库 NOTICE / THIRD_PARTY_NOTICES.md。
