@@ -1114,3 +1114,14 @@ numeric formulas and exact-length code delimiters remain supported. Android avoi
 newer String.repeat APIs to retain its minimum API 26 requirement. Apple parser has
 20 checks; local Windows core has 24 (two extra Windows-only cases run in CI).
 Windows CI additionally installs the EXE, renders from the installed app, and uninstalls.
+
+Final verification for source `c3701be`: mobile CI 46249635140 and Windows CI
+46249635135 succeeded. Android renderer has 17 checks; both APKs retain the prior
+signing certificate and API 26. Windows 26 checks, bridge 36 checks, three layout
+sizes, installed-app rendering and silent uninstall passed. Mac DMG verifies,
+includes 12 math-font files, launches and records a clean source revision. iOS
+light/dark simulator chat screenshots passed after the coordinate fix. Physical
+Windows/Android validation and this build's physical iPhone installation remain
+outside this run. The temporary iPhone simulator was removed and Android emulator
+shut down. The accidentally overwritten local 0.6.0 APK was restored byte-for-byte
+from the existing public release; no old published asset or tag was changed.
