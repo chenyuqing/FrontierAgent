@@ -5,66 +5,52 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.IOException;
-import java.net.HttpURLConnection;
-import java.net.URI;
 import java.nio.charset.StandardCharsets;
 
 /** Small OpenAI-compatible Chat Completions transport, executed on a worker thread. */
 public final class ModelClient implements CancellableModel {
-    private final String endpoint, key, model;
-    private volatile HttpURLConnection active;
-    private volatile boolean cancelled;
+    private final String endpoint, key, model, effort;
+    private final boolean responses;
+    private final ProviderHttp http = new ProviderHttp();
 
-    public ModelClient(String endpoint, String key, String model) {
-        this.endpoint = Endpoint.completions(endpoint);
-        this.key = key.trim();
-        this.model = model.trim();
-        if (this.key.trim().isEmpty() || this.model.trim().isEmpty()) throw new IllegalArgumentException("请填写模型名称和 API Key");
+    public ModelClient(String endpoint, String key, String model) { this(endpoint,key,model,"",false); }
+    public ModelClient(String endpoint, String key, String model, String effort, boolean responses) {
+        this.endpoint = Endpoint.resource(endpoint, responses ? "responses" : "chat/completions");
+        this.key=key.trim();this.model=model.trim();this.effort=effort;this.responses=responses;
+        if(this.key.isEmpty()||this.model.isEmpty())throw new IllegalArgumentException("请填写模型名称和 API Key");
     }
-
     @Override public JSONObject chat(JSONArray messages, JSONArray tools) throws Exception {
-        if (cancelled || Thread.currentThread().isInterrupted()) throw new InterruptedException();
-        HttpURLConnection connection = (HttpURLConnection) URI.create(endpoint).toURL().openConnection();
-        active = connection;
-        try {
-            connection.setConnectTimeout(20_000);
-            connection.setReadTimeout(120_000);
-            connection.setInstanceFollowRedirects(false); // Never send the key to a redirected host.
-            connection.setRequestMethod("POST");
-            connection.setDoOutput(true);
-            connection.setRequestProperty("Authorization", "Bearer " + key);
-            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            JSONObject payload = new JSONObject().put("model", model).put("messages", messages)
-                    .put("stream", false).put("max_tokens", 4096);
-            if (tools.length() > 0) payload.put("tools", tools).put("tool_choice", "auto");
-            byte[] request = payload.toString().getBytes(StandardCharsets.UTF_8);
-            connection.setFixedLengthStreamingMode(request.length);
-            try (var out = connection.getOutputStream()) { out.write(request); }
-            int code = connection.getResponseCode();
-            if (code < 200 || code >= 300) {
-                String reason = switch (code) {
-                    case 401, 403 -> "认证失败，请检查 API Key 和接口权限";
-                    case 404 -> "未找到模型或接口，请检查模型名称和接口地址";
-                    case 429 -> "额度不足或请求过于频繁，请稍后重试";
-                    default -> "模型服务暂不可用";
-                };
-                // Provider error bodies may echo a credential. Never surface them.
-                throw new IOException(reason + "（HTTP " + code + "）");
-            }
-            String body;
-            try (InputStream input = connection.getInputStream()) { body = readBounded(input, 2_097_152); }
-            return decodeResponse(body);
-        } finally {
-            connection.disconnect();
-            if (active == connection) active = null;
+        JSONObject payload=payload(model,messages,tools,effort,responses);
+        String body=new String(http.request(endpoint,key,payload,2_097_152),StandardCharsets.UTF_8);
+        return responses ? decodeResponses(body) : decodeResponse(body);
+    }
+    static JSONObject payload(String model,JSONArray messages,JSONArray tools,String effort,boolean responses) throws Exception {
+        JSONObject p=new JSONObject().put("model",model).put("stream",false);
+        if(!responses){p.put("messages",messages).put("max_tokens",4096);if(tools.length()>0)p.put("tools",tools).put("tool_choice","auto");if(!effort.isEmpty())p.put("reasoning_effort",effort);return p;}
+        JSONArray input=new JSONArray(), functions=new JSONArray();
+        for(int i=0;i<messages.length();i++){
+            JSONObject m=messages.getJSONObject(i);String role=m.optString("role");
+            if(role.equals("tool")){input.put(new JSONObject().put("type","function_call_output").put("call_id",m.getString("tool_call_id")).put("output",contentText(m)));continue;}
+            String text=contentText(m);if(!text.isEmpty())input.put(new JSONObject().put("role",role).put("content",text));
+            JSONArray calls=m.optJSONArray("tool_calls");if(calls!=null)for(int j=0;j<calls.length();j++){JSONObject c=calls.getJSONObject(j),f=c.getJSONObject("function");input.put(new JSONObject().put("type","function_call").put("call_id",c.getString("id")).put("name",f.getString("name")).put("arguments",f.getString("arguments")));}
         }
+        for(int i=0;i<tools.length();i++){JSONObject f=new JSONObject(tools.getJSONObject(i).getJSONObject("function").toString());f.put("type","function").put("strict",false);functions.put(f);}
+        p.put("input",input).put("max_output_tokens",4096).put("store",false);
+        if(functions.length()>0)p.put("tools",functions).put("tool_choice","auto");
+        if(!effort.isEmpty())p.put("reasoning",new JSONObject().put("effort",effort));return p;
     }
-
-    public void cancel() {
-        cancelled = true;
-        HttpURLConnection connection = active;
-        if (connection != null) connection.disconnect();
+    static JSONObject decodeResponses(String body) throws Exception {
+        JSONObject response=new JSONObject(body);
+        if(!"completed".equals(response.optString("status")))throw new IOException("Responses 回答未完成，请重试或检查接口");
+        JSONArray output=response.optJSONArray("output"),calls=new JSONArray();StringBuilder text=new StringBuilder();
+        if(output!=null)for(int i=0;i<output.length();i++){
+            JSONObject item=output.getJSONObject(i);String type=item.optString("type");
+            if(type.equals("function_call"))calls.put(new JSONObject().put("id",item.getString("call_id")).put("type","function").put("function",new JSONObject().put("name",item.getString("name")).put("arguments",item.getString("arguments"))));
+            if(type.equals("message")){JSONArray blocks=item.optJSONArray("content");if(blocks!=null)for(int j=0;j<blocks.length();j++){JSONObject b=blocks.getJSONObject(j);if(b.optString("type").equals("output_text") && b.opt("text") instanceof String)text.append(b.getString("text"));else if(b.optString("type").equals("refusal") && b.opt("refusal") instanceof String)text.append(b.getString("refusal"));}}
+        }
+        return normalizeReply(new JSONObject().put("content",text.toString()).put("tool_calls",calls));
     }
+    public void cancel(){http.cancel();}
 
     static JSONObject decodeResponse(String body) throws Exception {
         JSONObject response = new JSONObject(body);

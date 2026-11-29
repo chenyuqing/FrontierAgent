@@ -8,7 +8,7 @@ import java.util.concurrent.CancellationException;
 /** Android implementation of FA's observe → act → inspect loop. No desktop process. */
 public final class AgentEngine {
     public interface Model { JSONObject chat(JSONArray messages, JSONArray tools) throws Exception; }
-    public interface Tools { String execute(String name, JSONObject args) throws Exception; }
+    public interface Tools { String execute(String name, JSONObject args) throws Exception; default String imageAvailability() { return "你没有设置生图模型。请在“模型与设置”中添加并启用生图模型组。"; } }
     public interface Observer {
         void status(String message);
         void message(String role, String content);
@@ -16,6 +16,7 @@ public final class AgentEngine {
         boolean cancelled();
         default void toolResult(String name, JSONObject args, String result, boolean success) {}
         default void researchState(JSONObject state) throws Exception {}
+        default void completed() throws Exception {}
     }
     public static final int MAX_TURNS = 16;
     private static final int MAX_HISTORY_CHARS = 90_000;
@@ -27,6 +28,10 @@ public final class AgentEngine {
 
     void run(Model model, Tools tools, Observer observer, JSONArray previous,
              String prompt, boolean research, ResearchState notebook) throws Exception {
+        run(model, tools, observer, previous, prompt, research, notebook, false);
+    }
+    void run(Model model, Tools tools, Observer observer, JSONArray previous,
+             String prompt, boolean research, ResearchState notebook, boolean resuming) throws Exception {
         if (notebook != null) research = !notebook.documentsOnly();
         JSONArray history = new JSONArray(previous.toString());
         // Trim only at user-turn boundaries, retaining complete assistant/tool groups.
@@ -38,15 +43,17 @@ public final class AgentEngine {
             for (int i = next; i < history.length(); i++) trimmed.put(history.get(i));
             history = trimmed;
         }
-        history.put(new JSONObject().put("role", "user").put("content", prompt));
+        if (!resuming || !SessionRecovery.hasLastUser(history, prompt)) history.put(new JSONObject().put("role", "user").put("content", prompt));
         observer.checkpoint(history);
         int maxTurns = notebook == null ? MAX_TURNS : ResearchState.MAX_TURNS, bareReplies = 0;
         if (notebook != null) { notebook.resume(); observer.researchState(notebook.snapshot()); }
+        boolean imageUsed = false, imageCorrection = false;
+        int imageAttempts = 0; java.util.Set<String> imagePrompts = new java.util.HashSet<>();
         for (int turn = 0; turn < maxTurns; turn++) {
             checkCancelled(observer);
             observer.status((notebook == null ? "正在思考 · " : "深度研究 · ") + (turn + 1) + "/" + maxTurns);
             JSONArray request = new JSONArray().put(new JSONObject().put("role", "system")
-                    .put("content", systemPrompt(research) + (notebook == null ? "" : "\n" + ResearchState.instructions())));
+                    .put("content", systemPrompt(research) + "\n生图状态：" + tools.imageAvailability() + "。需要图片、封面、海报、插图时使用 generate_image，不要在未检查配置前说不能生图。可根据上下文自行整理提示；普通问答不强制配图。生成图片不能作为研究事实证据。" + (notebook == null ? "" : "\n" + ResearchState.instructions())));
             if (notebook != null) {
                 notebook.turn();
                 request.put(new JSONObject().put("role", "system").put("content", notebook.context()));
@@ -69,6 +76,15 @@ public final class AgentEngine {
             String content = ModelClient.contentText(reply);
             JSONArray calls = reply.optJSONArray("tool_calls");
             if (calls != null && calls.length() > 8) throw new IllegalArgumentException("模型单次请求过多工具，请缩小任务");
+            if ((calls == null || calls.length() == 0) && !imageUsed && capabilityDenial(content)) {
+                if (!tools.imageAvailability().startsWith("可用")) throw new java.io.IOException(tools.imageAvailability());
+                if (!imageCorrection) {
+                    imageCorrection = true;
+                    history.put(new JSONObject().put("role", "system").put("content", "本机已配置生图工具。若用户需要图片，请调用 generate_image；不要声称没有生图能力。"));
+                    observer.checkpoint(history); continue;
+                }
+                throw new java.io.IOException("生图模型已配置，但当前对话模型未调用生图工具，请重试或切换对话模型。");
+            }
             JSONObject assistant = new JSONObject().put("role", "assistant")
                     .put("content", content.isEmpty() ? JSONObject.NULL : content);
             // Keep provider reasoning metadata for the next tool turn, without rendering it.
@@ -93,6 +109,7 @@ public final class AgentEngine {
                     observer.checkpoint(history); continue;
                 }
                 observer.checkpoint(history);
+                observer.completed();
                 observer.status("已完成");
                 return;
             }
@@ -113,6 +130,13 @@ public final class AgentEngine {
                     try {
                         if (!isAllowed(name, research) && !(notebook != null && notebook.handles(name))) throw new IllegalArgumentException("该工具当前不可用");
                         args = new JSONObject(function.optString("arguments", "{}"));
+                        if (name.equals("generate_image")) {
+                            imageUsed = true;
+                            if (!tools.imageAvailability().startsWith("可用")) throw new java.io.IOException(tools.imageAvailability());
+                            String normalized = args.optString("prompt").trim().replaceAll("\\s+", " ").toLowerCase(java.util.Locale.ROOT);
+                            if (++imageAttempts > 4) throw new java.io.IOException("本轮生图达到 4 次上限");
+                            if (!imagePrompts.add(normalized)) throw new java.io.IOException("本轮已尝试相同生图描述，不重复请求");
+                        }
                         if (notebook != null && name.equals("finalize_answer") && calls.length() != 1) throw new java.io.IOException("finalize_answer 必须单独提交，不能和其他工具混在同一轮");
                         if (notebook != null && java.util.Arrays.asList("web_search", "web_open", "read_file", "search_files").contains(name)) {
                             notebook.beforeRead(name, args); readStarted = true;
@@ -142,6 +166,7 @@ public final class AgentEngine {
             observer.checkpoint(history); // Never persist unmatched tool calls.
             if (notebook != null && notebook.done()) {
                 observer.message("assistant", notebook.report() + "\n\n报告文件：`" + notebook.snapshot().getString("report_path") + "`，可在文件页导出。");
+                observer.completed();
                 observer.status(notebook.snapshot().optString("phase").equals("limited") ? "已生成受限报告" : "研究报告已完成"); return;
             }
         }
@@ -193,7 +218,7 @@ public final class AgentEngine {
     static boolean isAllowed(String name, boolean research) {
         return switch (name) {
             case "web_search", "web_open" -> research;
-            case "list_files", "read_file", "search_files", "write_file", "set_plan" -> true;
+            case "list_files", "read_file", "search_files", "write_file", "set_plan", "generate_image" -> true;
             default -> false;
         };
     }
@@ -207,6 +232,7 @@ public final class AgentEngine {
             case "write_file" -> "正在保存文件";
             case "list_files" -> "正在查看工作区";
             case "set_plan" -> "正在更新工作计划";
+            case "generate_image" -> "正在生成图片";
             case "research_plan" -> "正在拆分研究问题";
             case "extend_research" -> "正在追加研究问题";
             case "record_evidence" -> "正在整理原文证据";
@@ -216,6 +242,10 @@ public final class AgentEngine {
         };
     }
 
+    static boolean capabilityDenial(String text) {
+        String s=text.trim().replaceFirst("^(抱歉[，,、。!！ ]*|对不起[，,、。!！ ]*)", "");
+        return s.matches("^(我(?:无法|不能|不支持|没有能力)(?:直接)?(?:生成图片|生成图像|生图|画图|绘图)|I (?:cannot|can't|am unable to) (?:generate|create|draw) images).*" );
+    }
     private static String systemPrompt(boolean research) {
         return "你是 FrontierAgent 的安卓助手，今天是 " + LocalDate.now() + "。用用户的语言直接完成任务。"
                 + "你运行在用户的安卓手机上，工具实际在手机中执行，模型由配置的在线接口提供。"
@@ -243,6 +273,7 @@ public final class AgentEngine {
                             .put("description", "正文起始字符位置，默认 0；继续阅读请使用上次结果的 next_offset"));
             tools.put(open);
         }
+        tools.put(schema("generate_image", "根据用户意图生成一张图片，自动使用设置中的独立生图模型；未配置会返回设置提示。不要把生成图片当作事实证据。", "prompt", "完整的图片描述"));
         tools.put(schema("list_files", "列出本次会话导入和生成的文件。"));
         JSONObject read = schema("read_file", "分页读取 UTF-8 文本，返回正文 text、text_start、total_chars、next_offset。最多 16000 字符；next_offset 不为 null 时可继续阅读。", "path", "inputs/ 或 outputs/ 下的路径");
         read.getJSONObject("function").getJSONObject("parameters").getJSONObject("properties")

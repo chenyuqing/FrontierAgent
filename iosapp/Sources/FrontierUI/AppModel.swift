@@ -48,6 +48,7 @@ enum KeyVault {
     public var notice: String?
     public var testing = false
     public var testResult = ""
+    public var backgroundStatus = ""
     public var showSettings = false
     public let browser = WebReader()
     private let isolated: Bool
@@ -57,6 +58,11 @@ enum KeyVault {
     private var connectionTest: Task<Void, Never>?
     #if os(iOS)
     private var backgroundID = UIBackgroundTaskIdentifier.invalid
+    private let continuedResearch = ContinuedResearch()
+    private var backgroundTesting = false
+    #if DEBUG
+    public var backgroundFixtureResult = ""
+    #endif
     #endif
     public init(root: URL? = nil, isolated: Bool = false, demo: Bool = false, modelOverride: (any ModelServing)? = nil) {
         self.isolated = isolated
@@ -160,13 +166,29 @@ enum KeyVault {
             if let group = imageGroup, !key(for: group).trimmed.isEmpty {
                 imageClient = ImageGenerationClient(group: group, key: key(for: group))
             } else { imageClient = nil }
+            let initialSteps = session.history.filter { $0["role"].string == "assistant" || $0["role"].string == "tool" }.count
             let engine = try AgentEngine(session: session, store: store, model: try modelClient(), web: browser, images: imageClient, imageAvailability: imageAvailability) { [weak self] current in
                 self?.session = current; self?.refreshFiles()
+                #if os(iOS)
+                self?.continuedResearch.update(completedSteps: max(0, current.history.filter { $0["role"].string == "assistant" || $0["role"].string == "tool" }.count - initialSteps), status: current.status)
+                #endif
             }
             session.running = true
+            #if os(iOS)
+            backgroundStatus = ""
+            if !isolated || backgroundTesting {
+                continuedResearch.begin(title: message, cancel: { [weak self] in self?.stop() }, status: { [weak self] in self?.backgroundStatus = $0 })
+            }
+            #endif
             task = Task { [weak self] in
                 await engine.run(message, resuming: resuming)
                 guard let self else { return }; self.task = nil; self.endBackground(); self.persist()
+                #if os(iOS)
+                #if DEBUG
+                if self.backgroundTesting { self.backgroundFixtureResult = (UIApplication.shared.applicationState == .background ? "background" : "foreground") + (self.session.retryRequest == nil ? "-completed" : "-interrupted") }
+                #endif
+                self.continuedResearch.end(success: self.session.retryRequest == nil)
+                #endif
             }
         } catch {
             session.pendingRequest = message
@@ -290,12 +312,17 @@ enum KeyVault {
         persist()
         stopConnectionTest()
         #if os(iOS)
-        guard session.running, backgroundID == .invalid else { return }
+        guard session.running, !continuedResearch.running, backgroundID == .invalid else { return }
         backgroundID = UIApplication.shared.beginBackgroundTask(withName: "保存研究进度") { [weak self] in
-            Task { @MainActor in self?.stop(); self?.endBackground() }
+            Task { @MainActor in
+                guard let self else { return }; if !self.continuedResearch.running { self.stop() }; self.endBackground()
+            }
         }
         #endif
     }
+    #if DEBUG && os(iOS)
+    public func enableBackgroundFixture() { if isolated { backgroundTesting = true } }
+    #endif
     public func foregrounded() { endBackground() }
     private func endBackground() {
         #if os(iOS)

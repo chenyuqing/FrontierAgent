@@ -123,6 +123,42 @@ final class FrontierUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts.matching(identifier: "请整理这项计划的三个步骤").count, 1)
         attach(app, "retry-completed")
     }
+    func testCopySentMessage() { checkCopy(role: "user", expected: "请保留这些内容：\n第二行与 emoji 🐶") }
+    func testCopyReply() { checkCopy(role: "assistant", expected: "## 回复示例\n\n**完整内容**与代码：\n```swift\nlet count = 2\n```\n末行 🐶") }
+    private func checkCopy(role: String, expected: String) {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing", "--ui-copy-demo", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let copy = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "copy-message-" + role)).firstMatch
+        XCTAssertTrue(copy.waitForExistence(timeout: 10))
+        for _ in 0..<3 { if copy.isHittable { break }; app.swipeUp() }
+        copy.tap(); XCTAssertEqual(copy.label, "已复制")
+        let input = app.descendants(matching: .any)["researchInput"].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 5)); input.tap(); input.press(forDuration: 1.2)
+        let paste = app.menuItems["粘贴"].exists ? app.menuItems["粘贴"] : app.buttons["粘贴"]
+        XCTAssertTrue(paste.waitForExistence(timeout: 5)); paste.tap()
+        XCTAssertEqual(input.value as? String, expected, "Clipboard must preserve full original text, newlines, Markdown and emoji")
+        attach(app, "copy-" + role)
+    }
+    func testContinuedTaskCompletesOnHomeScreen() throws {
+        guard #available(iOS 26.0, *) else { throw XCTSkip("Continued processing requires iOS 26") }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing", "--ui-background-demo", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let permission = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "已获系统后台执行许可")).firstMatch
+        XCTAssertTrue(permission.waitForExistence(timeout: 15), "The system must accept continued processing before the test leaves the app")
+        XCUIDevice.shared.press(.home)
+        // The app records its applicationState at completion, so resuming it cannot produce a false pass.
+        Thread.sleep(forTimeInterval: 45)
+        Thread.sleep(forTimeInterval: 45)
+        app.activate()
+        let result = app.staticTexts["backgroundFixtureResult"]
+        XCTAssertTrue(result.waitForExistence(timeout: 10)); XCTAssertEqual(result.label, "background-completed")
+        XCTAssertTrue(app.staticTexts["后台离线任务已完成。"].exists)
+        attach(app, "completed-while-backgrounded")
+    }
     func testReportEvidenceAndFiles() {
         let app = launch(demo: true)
         let evidence = app.buttons["查看证据"]

@@ -11,7 +11,27 @@ struct FrontierApp: App {
         let args = ProcessInfo.processInfo.arguments
         let testing = args.contains("--ui-testing")
         let retryDemo = testing && args.contains("--ui-retry-demo")
-        model = AppModel(isolated: testing, demo: testing && args.contains("--ui-demo"), modelOverride: retryDemo ? RetryUIFixture() : nil)
+        let backgroundDemo = testing && args.contains("--ui-background-demo")
+        let fixture: (any ModelServing)? = backgroundDemo ? BackgroundUIFixture() : retryDemo ? RetryUIFixture() : nil
+        model = AppModel(isolated: testing, demo: testing && args.contains("--ui-demo"), modelOverride: fixture)
+        if testing && args.contains("--ui-copy-demo") {
+            model.session.messages = [
+                TranscriptItem(role: "user", text: "请保留这些内容：\n第二行与 emoji 🐶"),
+                TranscriptItem(role: "assistant", text: "## 回复示例\n\n**完整内容**与代码：\n```swift\nlet count = 2\n```\n末行 🐶")
+            ]
+        }
+        if backgroundDemo {
+            var group = model.configuration.chat; group.name = "后台验收"; group.connection.model = "fixture-background"
+            do {
+                try model.saveGroup(group, key: "fixture-key", activate: true)
+                model.session.mode = .chat
+                model.enableBackgroundFixture()
+                Task { @MainActor [model] in
+                    while UIApplication.shared.applicationState != .active { try? await Task.sleep(for: .milliseconds(100)) }
+                    model.send("执行离线多步任务，验证退到桌面后继续处理。")
+                }
+            } catch { model.notice = safeError(error) }
+        }
         if retryDemo {
             var first = model.configuration.chat; first.name = "测试模型 A"; first.connection.model = "fixture-a"; first.models = ["fixture-a", "fixture-hidden-from-home"]
             var second = ModelGroup(name: "测试模型 B", kind: .chat); second.connection.model = "fixture-b"; second.models = ["fixture-b", "fixture-hidden-from-home"]
@@ -36,6 +56,15 @@ struct FrontierApp: App {
         attempts += 1
         if attempts == 1 { throw FAError("测试模型暂时不可用，请切换模型后重试") }
         return ModelReply(text: "已使用切换后的模型重试原问题。")
+    }
+}
+@MainActor private final class BackgroundUIFixture: ModelServing {
+    private var steps = 0
+    func complete(history: [JSONValue], system: String, tools: [JSONValue]) async throws -> ModelReply {
+        try await Task.sleep(for: .seconds(10))
+        steps += 1
+        if steps == 8 { return ModelReply(text: "后台离线任务已完成。") }
+        return ModelReply(calls: [ToolCall(id: "background-\(steps)", name: "set_plan", arguments: "{\"content\":\"已完成离线步骤 \(steps)\"}")])
     }
 }
 #endif

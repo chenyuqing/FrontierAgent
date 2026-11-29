@@ -35,6 +35,7 @@ def main() -> None:
     (build / "AndroidManifest.xml").write_text('''<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="ai.frontier.mobile.test">
       <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
       <application android:label="FA device tests" />
+      <instrumentation android:name="ai.frontier.mobile.ParitySmoke" android:targetPackage="ai.frontier.mobile" />
       <instrumentation android:name="ai.frontier.mobile.DeviceSmoke" android:targetPackage="ai.frontier.mobile" />
       <instrumentation android:name="ai.frontier.mobile.CodexSmoke" android:targetPackage="ai.frontier.mobile" />
       <instrumentation android:name="ai.frontier.mobile.ResearchSmoke" android:targetPackage="ai.frontier.mobile" />

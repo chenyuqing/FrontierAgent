@@ -46,7 +46,10 @@ public final class MainActivity extends Activity {
     private final java.util.Set<String> expandedGroups = new java.util.HashSet<>();
     private ImageButton send;
     private Button research;
-    private Button scope, continueResearch;
+    private Button scope, continueResearch, retryRequest, switchModel;
+    private final java.util.concurrent.ExecutorService providerWorker = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private ProviderHttp modelLookup;
+    private CancellableModel connectionProbe;
     private LinearLayout researchActions;
     private EditText input;
     private ScrollView chatScroll;
@@ -79,8 +82,16 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onDestroy() {
         app.unsubscribe(listener);
+        if (modelLookup != null) modelLookup.cancel();
+        if (connectionProbe != null) connectionProbe.cancel();
+        providerWorker.shutdownNow();
         if (app.browser != null && app.browser.view.getParent() instanceof ViewGroup parent) parent.removeView(app.browser.view);
         super.onDestroy();
+    }
+    @Override protected void onStop() {
+        if (connectionProbe != null) connectionProbe.cancel();
+        if (modelLookup != null) modelLookup.cancel();
+        super.onStop();
     }
 
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
@@ -189,6 +200,8 @@ public final class MainActivity extends Activity {
         if (researchCard != null) researchCard.setVisibility(app.mode() == 2 && notebook != null && !keyboardVisible ? View.VISIBLE : View.GONE);
         if (researchActions != null) researchActions.setVisibility(app.mode() == 2 && done && !app.busy() && !shortWindow && !keyboardVisible ? View.VISIBLE : View.GONE);
         if (composerOptions != null) composerOptions.setVisibility(compactInput ? View.GONE : View.VISIBLE);
+        if (switchModel != null) switchModel.setVisibility(keyboardVisible ? View.GONE : View.VISIBLE);
+        if (retryRequest != null) retryRequest.setVisibility(app.canRetry() && !keyboardVisible ? View.VISIBLE : View.GONE);
         if (input != null) input.setMaxLines(keyboardVisible ? shortWindow ? 1 : 2 : shortWindow ? 2 : 4);
     }
 
@@ -235,6 +248,10 @@ public final class MainActivity extends Activity {
         continueResearch = button("继续深化  →", v -> { input.setText("请在已有研究和证据基础上继续深化："); input.requestFocus(); input.setSelection(input.length()); });
         researchActions.addView(continueResearch); content.addView(researchActions);
         state = text("", 11, MUTED); state.setSingleLine(true); state.setEllipsize(android.text.TextUtils.TruncateAt.END); state.setPadding(dp(4), dp(4), 0, dp(6)); content.addView(state);
+        switchModel = button("选择模型 ▾", v -> switchModel()); switchModel.setTag("switch-model"); switchModel.setSingleLine(true); switchModel.setEllipsize(android.text.TextUtils.TruncateAt.END); content.addView(switchModel);
+        retryRequest = button("重试上次请求", v -> { try { app.retry(); refresh(); } catch (Exception e) { error(e); } });
+        retryRequest.setTag("retry-request"); retryRequest.setBackground(MobileUi.touch(this, MobileUi.TINT, 14, 0)); content.addView(retryRequest);
+        retryRequest.setSingleLine(true); retryRequest.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout composer = column(); composer.setPadding(dp(10), dp(6), dp(8), dp(6)); composer.setBackground(MobileUi.shape(this, Color.WHITE, 22, MobileUi.LINE));
         LinearLayout writing = row();
         input = new EditText(this); input.setTag("composer-input"); input.setTextSize(15); input.setTextColor(INK); input.setHintTextColor(MUTED); input.setHint("想深入了解什么？");
@@ -267,6 +284,9 @@ public final class MainActivity extends Activity {
         if (model == null) return;
         model.setText(app.settings.configured() ? app.settings.model() : "你的研究工作台");
         if (!"对话".equals(currentTab)) return;
+        switchModel.setText((app.settings.model().isEmpty() ? "选择模型" : app.settings.model()) + " ▾"); switchModel.setEnabled(!app.busy());
+        retryRequest.setVisibility(app.canRetry() ? View.VISIBLE : View.GONE);
+        retryRequest.setText("重试上次请求 · " + (app.settings.model().isEmpty() ? "请先设置模型" : app.settings.model()));
         state.setText(app.status()); state.setVisibility(app.busy() ? View.VISIBLE : View.GONE);
         research.setText(AgentApp.MODES[app.mode()] + " ▾");
         send.setImageDrawable(new MobileUi.Icon(this, app.busy() ? "stop" : "send", Color.WHITE)); send.setContentDescription(app.busy() ? "停止任务" : "发送消息");
@@ -304,16 +324,19 @@ public final class MainActivity extends Activity {
             boolean user = role.equals("user"), assistant = role.equals("assistant");
             LinearLayout card = column(); card.setPadding(dp(assistant ? 18 : 14), dp(14), dp(assistant ? 18 : 14), dp(12));
             card.setBackground(MobileUi.shape(this, user ? MobileUi.SOFT : assistant ? Color.WHITE : MobileUi.TINT, 18, assistant ? MobileUi.LINE : 0));
-            if (assistant) {
+            if (role.equals("image")) {
+                String path = m.optString("image_path");
+                card.addView(imagePreview(path)); card.addView(text(body, 12, MUTED));
+                card.addView(button("保存或分享图片", v -> preview(path)));
+            } else if (assistant) {
                 LinearLayout byline = row(); byline.addView(icon("spark", GREEN, 16)); TextView who = text("  Frontier", 12, MUTED); byline.addView(who); card.addView(byline); gap(card, 14);
                 boolean linked = notebook != null && (notebook.optString("id").equals(m.optString("research_id")) || !notebook.optString("report_path").isEmpty() && body.contains(notebook.optString("report_path")));
                 card.addView(linked ? MarkdownView.render(this, body, INK, GREEN, id -> sourceDetails(notebook, id)) : MarkdownView.render(this, body, INK, GREEN));
-                LinearLayout actions = row(); ImageButton copy = iconButton("copy", "复制完整回答", v -> {
-                    ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("answer", body)); toast("已复制完整回答");
-                }); actions.addView(copy);
+                LinearLayout actions = row(); actions.addView(copyButton(body, false));
                 if (linked) actions.addView(button("查看证据", v -> researchDetails())); card.addView(actions);
             } else {
                 TextView message = text(body, 15, user ? INK : GREEN); message.setTextIsSelectable(true); Linkify.addLinks(message, Linkify.WEB_URLS); message.setLinkTextColor(GREEN); card.addView(message);
+                if (user) { LinearLayout actions = row(); actions.setGravity(Gravity.END); actions.addView(copyButton(body, true)); card.addView(actions); }
             }
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2); params.bottomMargin = dp(16); if (user) params.leftMargin = dp(wide ? 96 : 28); transcript.addView(card, params);
         }
@@ -516,23 +539,61 @@ public final class MainActivity extends Activity {
         } catch (Exception e) { error(e); }
     }
 
+    private Button copyButton(String text, boolean user) {
+        String label = user ? "复制发送内容" : "复制回复内容";
+        Button copy = button("复制", null);
+        copy.setTextColor(MUTED); copy.setContentDescription(label); copy.setTag("copy-message");
+        copy.setOnClickListener(v -> {
+            ((ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("FA", text));
+            copy.setText("已复制"); copy.setContentDescription("已复制"); toast("已复制");
+            copy.postDelayed(() -> { copy.setText("复制"); copy.setContentDescription(label); }, 2000);
+        });
+        return copy;
+    }
+    private boolean imageFile(String path) { return path.toLowerCase(java.util.Locale.ROOT).matches(".*\\.(png|jpg|jpeg|webp)$"); }
+    private ImageView imagePreview(String path) {
+        ImageView view = new ImageView(this); view.setAdjustViewBounds(true); view.setMaxHeight(dp(360)); view.setMinimumHeight(dp(120)); view.setContentDescription("生成的图片"); view.setTag(path);
+        try {
+            File file = app.workspace().resolve(path, false);
+            providerWorker.execute(() -> {
+                android.graphics.BitmapFactory.Options bounds = new android.graphics.BitmapFactory.Options(); bounds.inJustDecodeBounds = true;
+                android.graphics.BitmapFactory.decodeFile(file.getPath(), bounds);
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0 || (long)bounds.outWidth*bounds.outHeight > 40_000_000) return;
+                android.graphics.BitmapFactory.Options options = new android.graphics.BitmapFactory.Options();
+                options.inSampleSize = 1; while (Math.max(bounds.outWidth,bounds.outHeight)/options.inSampleSize > 1200) options.inSampleSize *= 2;
+                android.graphics.Bitmap bitmap = android.graphics.BitmapFactory.decodeFile(file.getPath(), options);
+                app.main.post(() -> { if (!isDestroyed() && path.equals(view.getTag())) view.setImageBitmap(bitmap); });
+            });
+        } catch (Exception ignored) {}
+        view.setOnClickListener(v -> preview(path)); return view;
+    }
     private void preview(String path) {
         try {
-            String value = app.workspace().readAll(path);
             View preview;
-            JSONObject notebook = app.snapshot().optJSONObject("research_state");
-            boolean researchFile = notebook != null && notebook.optString("id").length() >= 8 && path.startsWith("outputs/research-" + notebook.optString("id").substring(0, 8));
-            if (path.endsWith(".md")) preview = researchFile ? MarkdownView.render(this, value, INK, GREEN, id -> sourceDetails(notebook, id)) : MarkdownView.render(this, value, INK, GREEN);
-            else { TextView plain = text(value, 14, INK); plain.setTextIsSelectable(true); preview = plain; }
-            preview.setPadding(dp(18), dp(12), dp(18), dp(12));
-            ScrollView scroll = new ScrollView(this); scroll.addView(preview);
-            present(new AlertDialog.Builder(this).setTitle(new File(path).getName()).setView(scroll).setNegativeButton("关闭", null)
-                    .setPositiveButton("导出到手机", (d, w) -> {
-                        exportPath = path;
-                        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/plain");
-                        intent.putExtra(Intent.EXTRA_TITLE, new File(path).getName()); startActivityForResult(intent, EXPORT);
-                    }).create());
-        } catch (Exception e) { error(e); }
+            if (imageFile(path)) preview = imagePreview(path);
+            else {
+                String value = app.workspace().readAll(path);
+                JSONObject notebook = app.snapshot().optJSONObject("research_state");
+                boolean researchFile = notebook != null && notebook.optString("id").length() >= 8 && path.startsWith("outputs/research-" + notebook.optString("id").substring(0, 8));
+                if (path.endsWith(".md")) preview = researchFile ? MarkdownView.render(this, value, INK, GREEN, id -> sourceDetails(notebook,id)) : MarkdownView.render(this,value,INK,GREEN);
+                else { TextView plain = text(value,14,INK); plain.setTextIsSelectable(true); preview=plain; }
+            }
+            preview.setPadding(dp(18),dp(12),dp(18),dp(12)); ScrollView scroll=new ScrollView(this);scroll.addView(preview);
+            present(new AlertDialog.Builder(this).setTitle(new File(path).getName()).setView(scroll).setNegativeButton("关闭",null)
+                .setNeutralButton("分享",(d,w)->{try{shareFile(path);}catch(Exception e){error(e);}})
+                .setPositiveButton("导出到手机",(d,w)->{
+                    exportPath=path;Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(mime(path));
+                    intent.putExtra(Intent.EXTRA_TITLE,new File(path).getName());startActivityForResult(intent,EXPORT);
+                }).create());
+        } catch(Exception e){error(e);}
+    }
+    private String mime(String path) { String p=path.toLowerCase(java.util.Locale.ROOT);return p.endsWith(".png")?"image/png":p.endsWith(".webp")?"image/webp":p.endsWith(".jpg")||p.endsWith(".jpeg")?"image/jpeg":p.endsWith(".json")?"application/json":"text/plain"; }
+    private void shareFile(String path) throws Exception {
+        File directory=new File(getCacheDir(),"shared/"+java.util.UUID.randomUUID());directory.mkdirs();File file=new File(directory,new File(path).getName());
+        Files.copy(app.workspace().resolve(path,false).toPath(),file.toPath());
+        Uri uri=new Uri.Builder().scheme("content").authority(getPackageName()+".share").appendPath(directory.getName()).appendPath(file.getName()).build();
+        Intent share=new Intent(Intent.ACTION_SEND).setType(mime(path)).putExtra(Intent.EXTRA_STREAM,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        share.setClipData(ClipData.newUri(getContentResolver(),"FA 输出",uri));startActivity(Intent.createChooser(share,"分享研究成果"));
     }
 
     private void importFile() {
@@ -571,57 +632,98 @@ public final class MainActivity extends Activity {
         } catch (Exception e) { error(e); }
     }
 
+    private void switchModel() {
+        if (app.busy()) return;
+        java.util.List<ModelGroup> groups = new java.util.ArrayList<>();
+        for (ModelGroup g:app.settings.groups("chat")) if(g.enabled && app.settings.hasKey(g.id) && !g.model.isEmpty()) groups.add(g);
+        if(groups.isEmpty()){settings();return;}
+        String[] labels=groups.stream().map(g->g.name+" · "+g.model).toArray(String[]::new);
+        present(new AlertDialog.Builder(this).setTitle("切换对话模型").setItems(labels,(d,w)->{try{app.settings.select(groups.get(w));refresh();}catch(Exception e){error(e);}}).setNegativeButton("取消",null).create());
+    }
     private void settings() {
-        if (settingsVisible) return;
-        if (app.busy()) { toast("请先停止当前任务再修改连接"); return; }
-        settingsVisible = true;
-        LinearLayout form = column(); form.setPadding(dp(22), dp(8), dp(22), dp(12));
-        form.addView(text("手机独立连接模型，电脑无需开机。服务商要求 Codex CLI 时，请选择本机 CLI。", 13, MUTED)); gap(form, 14);
-        Spinner transport = new Spinner(this);
-        transport.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
-                new String[]{"普通 API（Chat Completions）", "本机 Codex CLI（Responses）"}));
-        transport.setSelection(app.settings.useCodex() ? 1 : 0); form.addView(transport);
-        form.addView(text(CodexCliClient.available(this) ? "已内置官方 Codex CLI " + CodexCliClient.VERSION
-                : "当前安装包或设备架构不支持内置 CLI", 12, MUTED)); gap(form, 10);
-        EditText endpoint = field(form, "接口地址（Base URL）", app.settings.endpoint(), false);
-        EditText modelName = field(form, "模型名称", app.settings.model(), false);
-        EditText key = field(form, app.settings.configured() ? "API Key（留空保留已保存密钥）" : "API Key", "", true);
-        TextView effortLabel = text("CLI 推理强度（按服务商支持情况选择）", 12, MUTED); form.addView(effortLabel);
-        String[] efforts = {"", "low", "medium", "high", "xhigh"};
-        Spinner effort = new Spinner(this);
-        effort.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
-                new String[]{"模型默认", "低", "中", "高", "最高（xhigh）"}));
-        effort.setSelection(Math.max(0, java.util.Arrays.asList(efforts).indexOf(app.settings.effort()))); form.addView(effort); gap(form, 10);
-        transport.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                effortLabel.setVisibility(position == 1 ? View.VISIBLE : View.GONE);
-                effort.setVisibility(position == 1 ? View.VISIBLE : View.GONE);
-            }
-            public void onNothingSelected(AdapterView<?> parent) {}
+        if(settingsVisible)return;
+        if(app.busy()){toast("请先停止当前任务再修改连接");return;}
+        settingsVisible=true;LinearLayout list=column();list.setPadding(dp(18),dp(8),dp(18),dp(12));ScrollView scroller=scroll();scroller.addView(list);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("模型与设置").setView(scroller).setNegativeButton("关闭",null).create();
+        for(String kind:new String[]{"chat","image"}) {
+            list.addView(text(kind.equals("chat")?"对话模型组":"生图模型组",16,INK));
+            ModelGroup selected=app.settings.selected(kind);
+            for(ModelGroup g:app.settings.groups(kind))list.addView(button((selected!=null&&selected.id.equals(g.id)?"✓ ":"")+g.name+" · "+g.model+(g.enabled?"":"（已关闭）"),v->{dialog.dismiss();editGroup(g);}));
+            list.addView(button(kind.equals("chat")?"添加对话模型组":"添加生图模型组",v->{ModelGroup g=new ModelGroup();g.kind=kind;dialog.dismiss();editGroup(g);}));gap(list,12);
+        }
+        list.addView(text("仅点击获取按钮时请求模型列表。密钥独立加密保存在本机。",12,MUTED));
+        list.addView(text("后台：退到桌面后使用任务通知继续运行；强制停止或系统回收仍可能中断。",12,MUTED));
+        list.addView(text("Frontier · 0.6.0 · Native",11,MUTED));
+        dialog.setOnDismissListener(d->settingsVisible=false);present(dialog);
+    }
+    private void editGroup(ModelGroup original) {
+        if(app.busy())return;
+        final ModelGroup g;
+        try{g=new ModelGroup(original.json());}catch(Exception e){error(e);return;}
+        settingsVisible=true;boolean image=g.kind.equals("image");LinearLayout form=column();form.setPadding(dp(20),dp(8),dp(20),dp(12));
+        EditText name=field(form,"组名称",g.name,false);name.setTag("group-name");
+        EditText endpoint=field(form,"接口地址（Base URL）",g.endpoint,false);endpoint.setTag("group-endpoint");
+        EditText modelName=field(form,"模型名称",g.model,false);modelName.setTag("group-model");
+        EditText key=field(form,app.settings.hasKey(g.id)?"API Key（留空保留）":"API Key","",true);key.setTag("group-key");
+        Switch enabled=new Switch(this);enabled.setText("启用这个模型组");enabled.setChecked(g.enabled);form.addView(enabled);
+        CheckBox activate=new CheckBox(this);activate.setText("保存后使用这个模型组");activate.setChecked(app.settings.selected(g.kind)==null || app.settings.selected(g.kind).id.equals(g.id));form.addView(activate);
+        Spinner transport=new Spinner(this);String[] transports={"chat","responses","codex"};
+        transport.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Chat Completions","Responses","内置 Codex CLI"}));transport.setSelection(Math.max(0,java.util.Arrays.asList(transports).indexOf(g.transport)));if(!image)form.addView(transport);
+        String[] efforts={"","low","medium","high","xhigh"};Spinner effort=new Spinner(this);
+        effort.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"推理：接口默认","低","中","高","极高（xhigh）"}));effort.setSelection(Math.max(0,java.util.Arrays.asList(efforts).indexOf(g.effort)));if(!image)form.addView(effort);
+        EditText size=image?field(form,"图片尺寸（留空使用接口默认）",g.size,false):null;
+        String[] formats={"","b64_json","url"};Spinner format=new Spinner(this);format.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"图片格式：接口默认","Base64","URL"}));format.setSelection(Math.max(0,java.util.Arrays.asList(formats).indexOf(g.format)));if(image)form.addView(format);
+        TextView result=text("模型列表只手动获取；可直接填写模型名称。",12,MUTED);form.addView(result);
+        Button choose=button("选择已获取模型（"+g.models.length()+"）",v->chooseModel(g.models,modelName));form.addView(choose);
+        Button fetch=button("获取模型列表",null);fetch.setTag("fetch-models");form.addView(fetch);
+        ScrollView scroller=scroll();scroller.addView(form);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(image?"生图模型组":"对话模型组").setView(scroller).setPositiveButton("保存",null).setNegativeButton("取消",null).create();
+        TextWatcher invalidate=new TextWatcher(){public void beforeTextChanged(CharSequence t,int a,int c,int f){}public void onTextChanged(CharSequence t,int a,int b,int c){g.models=new JSONArray();choose.setText("选择已获取模型（0）");if(modelLookup!=null){modelLookup.cancel();modelLookup=null;fetch.setEnabled(true);}}public void afterTextChanged(Editable e){}};
+        endpoint.addTextChangedListener(invalidate);key.addTextChangedListener(invalidate);
+        fetch.setOnClickListener(v->{
+            try {
+                String address=endpoint.getText().toString(), secret=key.getText().toString().trim();if(secret.isEmpty())secret=app.settings.key(g.id);
+                Endpoint.resource(address,"models");if(secret.isEmpty())throw new IllegalArgumentException("请填写 API Key");
+                ProviderHttp request=new ProviderHttp();modelLookup=request;String credential=secret;fetch.setEnabled(false);result.setText("正在获取模型列表…");
+                providerWorker.execute(()->{JSONArray models=null;String failure=null;try{models=request.models(address,credential);}catch(Exception e){failure=AgentEngine.safeError(e);}JSONArray loaded=models;String error=failure;
+                    app.main.post(()->{if(!dialog.isShowing()||modelLookup!=request)return;modelLookup=null;fetch.setEnabled(true);if(loaded!=null){g.models=loaded;choose.setText("选择已获取模型（"+loaded.length()+"）");result.setText("列表已获取，选择模型后保存。");}else result.setText(error);});});
+            }catch(Exception e){result.setText(AgentEngine.safeError(e));}
         });
-        TextView connectionResult = text("密钥加密保存在本机。安装包不含任何账号信息。", 12, MUTED); form.addView(connectionResult);
-        ScrollView settingsScroll = new ScrollView(this); settingsScroll.addView(form);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("模型连接").setView(settingsScroll)
-                .setPositiveButton("保存", null).setNeutralButton("保存并测试", null).setNegativeButton("取消", null).create();
-        dialog.setOnDismissListener(d -> settingsVisible = false);
-        dialog.setOnShowListener(d -> {
-            View.OnClickListener save = v -> {
-                try {
-                    String value = key.getText().toString().trim(); if (value.isEmpty()) value = app.settings.key();
-                    boolean useCodex = transport.getSelectedItemPosition() == 1;
-                    if (useCodex && !CodexCliClient.available(this)) throw new IllegalArgumentException("当前设备无法运行内置 CLI，请使用支持的 64 位安装包");
-                    app.settings.save(endpoint.getText().toString(), modelName.getText().toString(), value,
-                            useCodex, efforts[effort.getSelectedItemPosition()]);
-                    refresh();
-                    if (v == dialog.getButton(AlertDialog.BUTTON_NEUTRAL)) {
-                        connectionResult.setText("正在测试连接…"); dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(false);
-                        app.testConnection(result -> { connectionResult.setText(result); dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(true); });
-                    } else { dialog.dismiss(); displayedCount = -1; refresh(); toast("连接设置已保存"); }
-                } catch (Exception e) { connectionResult.setText(AgentEngine.safeError(e)); }
-            };
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(save);
-            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(save);
-        }); dialog.show(); styleDialog(dialog);
+        Button test = button("测试连接（不保存）",v->{
+            try {
+                if (connectionProbe != null) return;
+                String secret=key.getText().toString().trim();if(secret.isEmpty())secret=app.settings.key(g.id);
+                String address=endpoint.getText().toString(), modelID=modelName.getText().toString(), reasoning=efforts[effort.getSelectedItemPosition()];
+                CancellableModel probe=transport.getSelectedItemPosition()==2?new CodexCliClient(this,address,secret,modelID,reasoning):new ModelClient(address,secret,modelID,reasoning,transport.getSelectedItemPosition()==1);
+                connectionProbe=probe;
+                result.setText("正在测试连接…");v.setEnabled(false);
+                providerWorker.execute(()->{String value;try{JSONObject reply=probe.chat(new JSONArray().put(new JSONObject().put("role","user").put("content","Reply OK only.")),new JSONArray());value="连接成功 · "+ModelClient.contentText(reply);}catch(Exception e){value=AgentEngine.safeError(e);}String answer=value;app.main.post(()->{if(connectionProbe!=probe)return;connectionProbe=null;if(dialog.isShowing()){result.setText(answer);v.setEnabled(true);}});});
+            }catch(Exception e){result.setText(AgentEngine.safeError(e));}
+        });
+        if(!image)form.addView(test);
+        Runnable cancelProbe = () -> { if(connectionProbe!=null){connectionProbe.cancel();connectionProbe=null;test.setEnabled(true);result.setText("配置已修改，请重新测试连接。");} };
+        TextWatcher changedConnection=new TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int c,int f){}public void onTextChanged(CharSequence s,int a,int b,int c){cancelProbe.run();}public void afterTextChanged(Editable e){}};
+        endpoint.addTextChangedListener(changedConnection);key.addTextChangedListener(changedConnection);modelName.addTextChangedListener(changedConnection);
+        AdapterView.OnItemSelectedListener changedOption=new AdapterView.OnItemSelectedListener(){public void onItemSelected(AdapterView<?> p,View v,int i,long id){cancelProbe.run();}public void onNothingSelected(AdapterView<?> p){}};
+        transport.setOnItemSelectedListener(changedOption);effort.setOnItemSelectedListener(changedOption);
+        if(app.settings.hasKey(g.id))form.addView(button("删除这个模型组",v->present(new AlertDialog.Builder(this).setTitle("删除模型组？").setMessage("删除配置和密钥，对话记录保留。").setNegativeButton("取消",null).setPositiveButton("删除",(d,w)->{try{app.settings.delete(g);dialog.dismiss();refresh();}catch(Exception e){result.setText(AgentEngine.safeError(e));}}).create())));
+        dialog.setOnDismissListener(d->{settingsVisible=false;if(modelLookup!=null){modelLookup.cancel();modelLookup=null;}if(connectionProbe!=null){connectionProbe.cancel();connectionProbe=null;}});
+        dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            try{
+                g.name=name.getText().toString().trim();g.endpoint=endpoint.getText().toString().trim();g.model=modelName.getText().toString().trim();g.enabled=enabled.isChecked();g.transport=transports[transport.getSelectedItemPosition()];g.effort=efforts[effort.getSelectedItemPosition()];if(image){g.size=size.getText().toString().trim();g.format=formats[format.getSelectedItemPosition()];}
+                if(!image&&g.transport.equals("codex")&&!CodexCliClient.available(this))throw new IllegalArgumentException("当前设备无法运行内置 CLI");
+                app.settings.saveGroup(g,key.getText().toString(),activate.isChecked());dialog.dismiss();displayedCount=-1;refresh();toast("模型组已保存");
+            }catch(Exception e){result.setText(AgentEngine.safeError(e));}
+        }));present(dialog);
+    }
+    private void chooseModel(JSONArray models,EditText destination) {
+        if(models.length()==0){toast("尚未获取列表，也可手动输入模型名称");return;}
+        LinearLayout panel=column();EditText filter=new EditText(this);filter.setHint("搜索模型");panel.addView(filter);ListView list=new ListView(this);panel.addView(list,new LinearLayout.LayoutParams(-1,dp(300)));
+        java.util.List<String> names=new java.util.ArrayList<>();for(int i=0;i<models.length();i++)names.add(models.optString(i));
+        ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_list_item_1,names);list.setAdapter(adapter);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("选择模型").setView(panel).setNegativeButton("取消",null).create();
+        filter.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int c,int f){}public void onTextChanged(CharSequence s,int a,int b,int c){adapter.getFilter().filter(s);}public void afterTextChanged(Editable e){}});
+        list.setOnItemClickListener((parent,view,position,id)->{destination.setText(adapter.getItem(position));dialog.dismiss();});present(dialog);
     }
 
     private EditText field(LinearLayout form, String label, String value, boolean secret) {

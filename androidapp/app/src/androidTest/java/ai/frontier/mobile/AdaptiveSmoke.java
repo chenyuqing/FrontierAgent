@@ -106,7 +106,7 @@ public final class AdaptiveSmoke extends Instrumentation {
             }); settle(); capture("files");
             recreate();
             ui(() -> { require(field("currentTab").equals("文件"), "selected tab survives recreation"); visible(find("文件"), "files navigation"); find("设置模型连接").performClick(); }); settle();
-            accessible("取消"); accessible("保存"); accessible("保存并测试"); capture("settings");
+            accessible("关闭"); capture("settings");
             sendKeyDownUpSync(KeyEvent.KEYCODE_BACK); settle();
             ui(() -> find("对话").performClick()); settle();
             ui(() -> {

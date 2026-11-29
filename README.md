@@ -8,7 +8,7 @@
 由 [chenyuqing](https://github.com/chenyuqing) 维护。保留上游 Python/TUI 框架，新增原生
 macOS、Android 和 iOS 客户端、Codex CLI 接入及移动端研究流程。本仓库不代表 ApodexAI 官方发行版。
 
-[安卓使用与构建](androidapp/README.md) · [iOS 使用与构建](iosapp/README.md) ·
+[下载移动端 Release](https://github.com/chenyuqing/FrontierAgent/releases/tag/mobile-v0.6.0) · [安卓使用与构建](androidapp/README.md) · [iOS 使用与构建](iosapp/README.md) ·
 [开发日志](DEVLOG.md) · [验证记录](docs/mobile/VERIFICATION.md) ·
 [贡献指南](CONTRIBUTING.md) · [上游说明](README.upstream.md)
 
@@ -18,8 +18,8 @@ macOS、Android 和 iOS 客户端、Codex CLI 接入及移动端研究流程。�
 
 | 平台 | 当前状态 | 最低要求 | 模型调用 |
 | --- | --- | --- | --- |
-| Android | **0.5.0**，原生 Java UI；模拟器验证 | Android 8.0 / API 26，64 位 ARM64 或 x86_64 | Chat Completions；设备内官方 Codex CLI 0.172.0 |
-| iOS / iPadOS | **0.2.2 (4)**，原生 SwiftUI；已在 iPhone 真机安装 | iOS 17，ARM64 | Chat Completions、Responses；设备内 Codex CLI 0.130.0 |
+| Android | **0.6.0**，原生 Java UI；模拟器验证 | Android 8.0 / API 26，64 位 ARM64 或 x86_64 | Chat Completions / Responses；设备内官方 Codex CLI 0.172.0 |
+| iOS / iPadOS | **0.2.3 (5)**，原生 SwiftUI；已在 iPhone 真机安装 | iOS 17，ARM64 | Chat Completions、Responses；设备内 Codex CLI 0.130.0 |
 | macOS | 原生 SwiftUI 客户端及 Python 桥接 | macOS 14+；Python 3.12+ | 可配置模型；本机 Codex CLI |
 | 桌面终端 | 上游 TUI + 本分支扩展 | Python 3.12+；macOS / Linux | 可配置模型；独立 `run-codex.sh` 入口 |
 
@@ -36,17 +36,22 @@ macOS、Android 和 iOS 客户端、Codex CLI 接入及移动端研究流程。�
 - **设备内 CLI**：Codex 负责调用模型，FA 执行研究工具。手机不依赖电脑或外部终端 App。
 - **本机保存**：会话和文件保存在设备；Android 用 Keystore、iOS 用 Keychain 保存模型密钥。
 
-两端尚未完全对齐：
+两端主要操作已对齐，系统后台能力仍有区别：
 
-| 功能 | Android 0.5.0 | iOS 0.2.2 |
+| 功能 | Android 0.6.0 | iOS 0.2.3 |
 | --- | --- | --- |
 | 深度研究、证据、报告、继续深化 | 支持 | 支持 |
-| 失败后恢复 | 原会话发送“继续” | **切换模型后直接点“重试上次请求”**，保留原问题与研究进度 |
-| 多模型组与首页切换 | 单连接配置 | 对话 / 生图各自多个模型组；首页仅显示保存选定的模型 |
-| 获取服务商模型列表 | 手填模型 | **仅点击“获取模型列表”时请求**，无自动获取 |
-| 对话中调用独立生图模型 | 未实现 | 支持 Images Generations；自动检查是否配置 |
-| 极高推理强度 | CLI 模式支持 `xhigh` | 三种模型调用方式均传递 `xhigh` |
-| 自适应界面 | 手机 / 平板 / 横屏；多组模拟器检查通过 | iPhone / iPad 布局；真机 iPhone 已测，iPad 验证待补 |
+| 失败后恢复 | 切换模型后点“重试上次请求”，保留原问题与研究进度 | 同左 |
+| 多模型组与首页切换 | 对话 / 生图各自多个组；首页只显示各组保存选定的模型 | 同左 |
+| 服务商模型列表 | 只手动获取，也可直接填写；打开和切换不请求 | 同左 |
+| 对话生图 | 独立 Images Generations；自动检查配置，图片预览/导出/分享 | 同左 |
+| 极高推理 | Chat Completions / Responses / CLI 传递 `xhigh` | 同左 |
+| 复制消息 | 发送内容、回复均有“复制”，保留完整原文 | 同左 |
+| 退到桌面 | 前台服务继续运行，显示任务通知 | iOS 26+ 申请持续执行；获准后可继续，旧系统只有短时保护 |
+| 自适应界面 | 手机 / 平板 / 横屏；模拟器验证 | iPhone / iPad 布局；iPad 验证待补 |
+
+后台执行受系统资源、电量和用户操作影响，强制结束或系统回收后不能保证继续。
+已保存检查点可返回应用重试；后台验证是离线测试任务，尚未验证长时间联网、锁屏和低电量场景。
 
 手机端是原生单代理实现；桌面多代理、任意 shell/Python 执行、PDF/Office 处理和 ego-browser 尚未移植到手机。
 模型兼容性、工具调用质量和推理档位取决于服务商；联网搜索也受网站可用性影响。

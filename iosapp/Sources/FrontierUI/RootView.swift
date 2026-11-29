@@ -141,9 +141,13 @@ private struct ResearchView: View {
                             VStack(alignment: .leading, spacing: 5) {
                                 Text(model.session.status)
                                 if !model.codexActivity.isEmpty { Text(model.codexActivity).font(.caption) }
+                                if !model.backgroundStatus.isEmpty { Text(model.backgroundStatus).font(.caption).accessibilityIdentifier("backgroundStatus") }
                             }.font(.callout).foregroundStyle(.secondary)
                         }.accessibilityElement(children: .combine)
                     }
+                    #if DEBUG && os(iOS)
+                    if !model.backgroundFixtureResult.isEmpty { Text(model.backgroundFixtureResult).accessibilityIdentifier("backgroundFixtureResult") }
+                    #endif
                     Color.clear.frame(height: 1).id("latest")
                 }.frame(maxWidth: 780, alignment: .leading).padding(.horizontal, 20).padding(.vertical, 24).frame(maxWidth: .infinity)
             }.background(FAStyle.background)
@@ -195,9 +199,9 @@ private struct ResearchView: View {
         if item.role == "image", let path = item.imagePath, let url = model.fileURL(path) {
             GeneratedImageView(url: url, prompt: item.text)
         } else if item.role == "user" {
-            HStack { Spacer(minLength: 24); Text(item.text).textSelection(.enabled).padding(16).background(FAStyle.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 18)) }
+            HStack { Spacer(minLength: 24); VStack(alignment: .trailing, spacing: 2) { Text(item.text).textSelection(.enabled); MessageCopyButton(text: item.text, role: item.role, id: item.id) }.padding(16).background(FAStyle.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 18)) }
         } else if item.role == "notice" { Label(item.text, systemImage: "info.circle").font(.callout).foregroundStyle(.secondary).padding(16).frame(maxWidth: .infinity, alignment: .leading).background(FAStyle.fill, in: RoundedRectangle(cornerRadius: 14)) }
-        else { MarkdownView(text: item.text) }
+        else { VStack(alignment: .leading, spacing: 2) { MarkdownView(text: item.text); MessageCopyButton(text: item.text, role: item.role, id: item.id) } }
     }
     private var composer: some View {
         VStack(alignment: .leading, spacing: 10) {

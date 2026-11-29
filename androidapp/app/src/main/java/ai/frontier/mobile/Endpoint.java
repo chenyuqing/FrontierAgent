@@ -18,6 +18,15 @@ public final class Endpoint {
         return clean.endsWith("/chat/completions") ? clean : clean + "/chat/completions";
     }
 
+    public static String resource(String value, String resource) {
+        String base = completions(value);
+        base = base.substring(0, base.length() - "/chat/completions".length());
+        for (String suffix : new String[]{"/responses", "/images/generations", "/models"}) {
+            if (base.endsWith(suffix)) { base = base.substring(0, base.length() - suffix.length()); break; }
+        }
+        return base + "/" + resource;
+    }
+
     public static String web(String value) {
         URI uri;
         try { uri = URI.create(value.trim()); }
