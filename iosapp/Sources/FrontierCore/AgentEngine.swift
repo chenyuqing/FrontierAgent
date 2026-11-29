@@ -53,7 +53,7 @@ import Foundation
                 try Task.checkCancellation()
                 session.status = "模型正在思考 · 第 \(turn + 1) 轮"; update(session)
                 session.history = Self.trimHistory(session.history)
-                var reply = try await model.complete(history: session.history, system: systemPrompt(), tools: available)
+                var reply = try await completeModel(tools: available, turn: turn)
                 try Task.checkCancellation()
                 if reply.calls.isEmpty, names.contains("web_search"), !webAttempted, Self.deniesWebTools(reply.text) {
                     guard !webCapabilityCorrected else { throw FAError("FA 已提供联网工具，但当前模型未调用。请重试或切换支持工具调用的模型，无需另配搜索密钥。") }
@@ -98,7 +98,17 @@ import Foundation
                         if ["web_search", "web_open"].contains(call.name) { webAttempted = true }
                         result = try await execute(call.name, args: args)
                         success = true
-                    } catch { result = "操作未完成：" + safeError(error) }
+                    } catch {
+                        result = "操作未完成：" + safeError(error)
+                        if call.name == "web_open", let args = try? JSONValue(json: call.arguments),
+                           let url = try? Endpoint.web(args["url"].string),
+                           var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+                            // Identify the failing source without exposing signed query parameters.
+                            parts.query = nil; parts.fragment = nil
+                            result += "\n来源：" + (parts.string ?? url.host ?? "网页")
+                            result += "\n请换一个公开来源继续，不要把未读取到的内容当作证据。"
+                        }
+                    }
                     result = String(result.prefix(24_000))
                     results.append(["role": "tool", "tool_call_id": .string(call.id), "content": .string(result)])
                     session.messages.append(TranscriptItem(role: "tool", text: ToolCatalog.title(call.name), detail: result, success: success, researchID: session.notebook?.id))
@@ -119,6 +129,21 @@ import Foundation
             session.messages.append(TranscriptItem(role: "notice", text: session.status))
             do { try checkpoint() } catch { session.status = "本地保存失败，请检查设备空间；当前内容仍保留在界面中"; update(session) }
         }
+    }
+    private func completeModel(tools: [JSONValue], turn: Int) async throws -> ModelReply {
+        for attempt in 0...2 {
+            do {
+                try Task.checkCancellation()
+                return try await model.complete(history: session.history, system: systemPrompt(), tools: tools)
+            } catch {
+                try Task.checkCancellation()
+                guard attempt < 2, NetworkRecovery.isTransient(error) else { throw error }
+                session.status = "模型连接暂时中断，正在重连 \(attempt + 1)/2 · 第 \(turn + 1) 轮"
+                update(session)
+                try await Task.sleep(for: .seconds(2 * (attempt + 1)))
+            }
+        }
+        throw FAError("模型连接未完成，研究进度已保存")
     }
     private func execute(_ name: String, args: JSONValue) async throws -> String {
         if ["web_search", "web_open", "read_file", "search_files"].contains(name) {

@@ -39,7 +39,7 @@ public struct RelayRequest: Sendable {
         // preserving model, input, identity headers and the CLI's output schema.
         var payload = try JSONValue(data: body)
         payload["tools"] = []; payload["tool_choice"] = "none"; payload["parallel_tool_calls"] = false
-        var request = URLRequest(url: target); request.httpMethod = "POST"; request.httpBody = try payload.data(); request.timeoutInterval = 150
+        var request = URLRequest(url: target); request.httpMethod = "POST"; request.httpBody = try payload.data(); request.timeoutInterval = 180
         // Preserve genuine CLI identity headers; credentials are supplied by native code only.
         for (name, value) in headers where name == "user-agent" || name == "originator" || name == "openai-beta" || name == "session_id" || name == "conversation_id" || name == "thread_id" || name == "x-client-request-id" || name.hasPrefix("x-codex-") || name.hasPrefix("x-openai-") {
             request.setValue(value, forHTTPHeaderField: name)
@@ -112,6 +112,7 @@ package struct RelayStreamMonitor {
     private var session: URLSession?
     public private(set) var lastStatus: Int?
     public private(set) var lastFailure: String?
+    public private(set) var lastNetworkError: URLError.Code?
     package var diagnostic: ((String) -> Void)?
     public convenience init(settings: ConnectionSettings, key: String) throws {
         try self.init(settings: settings, key: key, configuration: .ephemeral)
@@ -127,8 +128,10 @@ package struct RelayStreamMonitor {
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         let listener = try NWListener(using: parameters); self.listener = listener
-        let config = configuration
-        config.urlCache = nil; config.httpCookieStorage = nil; config.timeoutIntervalForResource = 180
+        let config = configuration.copy() as! URLSessionConfiguration
+        // Keep a 3-minute idle limit, but do not kill an active reasoning stream at 3 minutes.
+        config.urlCache = nil; config.httpCookieStorage = nil
+        config.timeoutIntervalForRequest = 180; config.timeoutIntervalForResource = 600
         self.session = URLSession(configuration: config, delegate: RelayRedirectPolicy(), delegateQueue: nil)
         listener.newConnectionHandler = { [weak self] connection in Task { @MainActor in self?.accept(connection) } }
         do {
@@ -193,7 +196,10 @@ package struct RelayStreamMonitor {
                             defer { self.close(id) }
                             do { try await self.forward(request, to: connection) }
                             catch {
-                                if !Task.isCancelled { self.lastFailure = Self.describe(error) }
+                                if !Task.isCancelled {
+                                    self.lastFailure = Self.describe(error)
+                                    self.lastNetworkError = (error as? URLError)?.code
+                                }
                                 self.diagnostic?("Relay upstream: " + (self.lastFailure ?? "已停止"))
                             }
                         }
@@ -208,7 +214,8 @@ package struct RelayStreamMonitor {
         if let error = error as? URLError {
             switch error.code {
             case .timedOut: return "模型接口等待超时，请检查网络后重试"
-            case .notConnectedToInternet, .networkConnectionLost: return "网络连接已断开，恢复网络后可继续研究"
+            case .notConnectedToInternet: return "当前网络不可用，恢复网络后可继续研究"
+            case .networkConnectionLost: return "与模型服务的连接中断，研究进度已保存，可点击重试继续"
             case .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed: return "无法连接模型接口，请检查服务商地址和网络"
             case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid:
                 return "模型接口的安全连接验证失败，请检查 HTTPS 地址和设备时间"

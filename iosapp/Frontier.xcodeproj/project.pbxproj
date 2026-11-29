@@ -41,6 +41,12 @@
 			"path" = "Tests/FrontierRuntimeTests/FrontierRuntimeTests.swift";
 			"sourceTree" = "<group>";
 		};
+		"EE45A156D933A066D24BFCAE" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "Tests/FrontierRuntimeTests/WebReaderTests.swift";
+			"sourceTree" = "<group>";
+		};
 		"F2876468098D97F78945F9A7" = {
 			"isa" = "PBXFileReference";
 			"lastKnownFileType" = "sourcecode.swift";
@@ -231,8 +237,8 @@
 				"SUPPORTS_MACCATALYST" = "NO";
 				"SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD" = "NO";
 				"LD_RUNPATH_SEARCH_PATHS" = "$(inherited) @executable_path/Frameworks";
-				"CURRENT_PROJECT_VERSION" = "10";
-				"MARKETING_VERSION" = "0.2.5";
+				"CURRENT_PROJECT_VERSION" = "11";
+				"MARKETING_VERSION" = "0.2.6";
 			};
 			"name" = "Debug";
 		};
@@ -250,8 +256,8 @@
 				"SUPPORTS_MACCATALYST" = "NO";
 				"SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD" = "NO";
 				"LD_RUNPATH_SEARCH_PATHS" = "$(inherited) @executable_path/Frameworks";
-				"CURRENT_PROJECT_VERSION" = "10";
-				"MARKETING_VERSION" = "0.2.5";
+				"CURRENT_PROJECT_VERSION" = "11";
+				"MARKETING_VERSION" = "0.2.6";
 			};
 			"name" = "Release";
 		};
@@ -349,30 +355,20 @@
 			"productReference" = "970FB190220EDCE2E3BBCD1A";
 			"productType" = "com.apple.product-type.bundle.ui-testing";
 		};
-		"42406910B288107162B783A0" = {
+		"D6FECAD1E1488E8A1F3504D7" = {
 			"isa" = "XCSwiftPackageProductDependency";
 			"package" = "BE9AD54601022DCC6177AF8B";
-			"productName" = "FrontierCore";
+			"productName" = "FrontierUI";
 		};
-		"BA82AF1C90F2CA092BC38F37" = {
-			"isa" = "XCSwiftPackageProductDependency";
-			"package" = "BE9AD54601022DCC6177AF8B";
-			"productName" = "FrontierCodex";
-		};
-		"88B5942D65DB15EC5935AC3C" = {
+		"BC04FB8E7FEADFA90CD8F79C" = {
 			"isa" = "PBXBuildFile";
-			"productRef" = "42406910B288107162B783A0";
-		};
-		"0E29B7EB1ADA0AEB267EA9A4" = {
-			"isa" = "PBXBuildFile";
-			"productRef" = "BA82AF1C90F2CA092BC38F37";
+			"productRef" = "D6FECAD1E1488E8A1F3504D7";
 		};
 		"54FA7FD76F843B1BBCA003FC" = {
 			"isa" = "PBXFrameworksBuildPhase";
 			"buildActionMask" = "2147483647";
 			"files" = (
-				"88B5942D65DB15EC5935AC3C",
-				"0E29B7EB1ADA0AEB267EA9A4",
+				"BC04FB8E7FEADFA90CD8F79C",
 			);
 			"runOnlyForDeploymentPostprocessing" = "0";
 		};
@@ -419,6 +415,10 @@
 			"isa" = "PBXBuildFile";
 			"fileRef" = "7925E3E79566C4606CD0FD4B";
 		};
+		"4EEB012F01D05094D9DF46E5" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "EE45A156D933A066D24BFCAE";
+		};
 		"0D8B5C38AE40135258C49011" = {
 			"isa" = "PBXBuildFile";
 			"fileRef" = "F2876468098D97F78945F9A7";
@@ -440,6 +440,7 @@
 			"buildActionMask" = "2147483647";
 			"files" = (
 				"5F2D8B85E5F0A11A924226ED",
+				"4EEB012F01D05094D9DF46E5",
 				"0D8B5C38AE40135258C49011",
 				"5C9EF4E4F646178EAE808576",
 				"16D5D99265184CAEFDA75258",
@@ -461,8 +462,7 @@
 			);
 			"name" = "FrontierRuntimeTests";
 			"packageProductDependencies" = (
-				"42406910B288107162B783A0",
-				"BA82AF1C90F2CA092BC38F37",
+				"D6FECAD1E1488E8A1F3504D7",
 			);
 			"productName" = "FrontierRuntimeTests";
 			"productReference" = "29C0AE9ADF8C82DD4A25C878";
@@ -477,6 +477,7 @@
 				"B16B6325BA8F1CFBCC279108",
 				"0517BE8465D3AF65BF94CF22",
 				"7925E3E79566C4606CD0FD4B",
+				"EE45A156D933A066D24BFCAE",
 				"F2876468098D97F78945F9A7",
 				"21B41D8A20BA1D01AFB8D0C4",
 				"FEFF1D53C82D93CCDA613637",

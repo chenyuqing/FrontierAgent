@@ -83,11 +83,12 @@ private final class GuestCancellation: @unchecked Sendable {
         try CodexCodec.schema.data().write(to: work.appendingPathComponent("schema.json"), options: .atomic)
         let prompt = try CodexCodec.prompt(history: history, system: system, tools: tools)
         activity = "Codex 正在推理，等待本轮研究指令…"
-        let result = try await run(arguments: CodexCodec.arguments, environment: defaults + ["FA_RELAY_TOKEN=" + relay.token], input: prompt, exchange: work, timeout: 240)
+        let result = try await run(arguments: CodexCodec.arguments, environment: defaults + ["FA_RELAY_TOKEN=" + relay.token], input: prompt, exchange: work, timeout: 660)
         if let diagnostic {
             let raw = (try? String(contentsOf: work.appendingPathComponent("stderr.log"), encoding: .utf8)) ?? ""
             diagnostic(result.output.replacingOccurrences(of: key, with: "[REDACTED]"), String(raw.prefix(32_768)).replacingOccurrences(of: key, with: "[REDACTED]"))
         }
+        if let code = relay.lastNetworkError, NetworkRecovery.isTransient(ModelNetworkError(code)) { throw ModelNetworkError(code) }
         if let failure = relay.lastFailure { throw FAError(failure) }
         guard result.status == 0 else {
             if let status = relay.lastStatus, status != 200 { throw FAError("Codex CLI 服务商返回 HTTP \(status)，请核对 Key、模型和 Responses 支持") }

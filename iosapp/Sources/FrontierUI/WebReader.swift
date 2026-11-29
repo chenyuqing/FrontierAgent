@@ -38,20 +38,30 @@ import FrontierCore
         if let error { current?.resume(throwing: error) } else { current?.resume() }
     }
     private func load(_ url: URL) async throws {
+        try await navigate { view.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 40)) }
+    }
+    private func navigate(_ start: () -> WKNavigation?) async throws {
         cancel(); let token = UUID(); generation = token; busy = true
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (pending: CheckedContinuation<Void, Error>) in
                 continuation = pending
-                navigation = view.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 40))
+                navigation = start()
+                guard navigation != nil else { finish(FAError("无法开始加载网页")); return }
                 timeout = Task { [weak self] in
                     try? await Task.sleep(for: .seconds(45))
                     guard !Task.isCancelled, let self, self.generation == token else { return }
-                    self.view.stopLoading(); self.finish(FAError("网页加载超时，可换一个来源后继续"))
+                    self.finish(FAError("网页加载超时，可换一个来源后继续")); self.view.stopLoading()
                 }
             }
             try Task.checkCancellation()
         } onCancel: { Task { @MainActor [weak self] in if self?.generation == token { self?.cancel() } } }
     }
+    #if DEBUG
+    /// Offline WebKit regression fixture, using the same pending read and delegates.
+    package func loadHTMLFixture(_ html: String) async throws {
+        try await navigate { view.loadHTMLString(html, baseURL: URL(string: "https://fixture.invalid/")) }
+    }
+    #endif
     public func show(_ url: String) async throws { try await load(Endpoint.web(url)) }
     public func search(_ query: String) async throws -> JSONValue {
         var parts = URLComponents(string: "https://www.bing.com/search")!; parts.queryItems = [URLQueryItem(name: "q", value: query)]
@@ -93,8 +103,13 @@ import FrontierCore
     public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { if self.navigation === navigation { finish(error) } }
     public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { finish(FAError("网页进程已退出，请重新打开来源")) }
     public func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
-        guard let url = navigationAction.request.url, (try? Endpoint.web(url.absoluteString)) != nil else { decisionHandler(.cancel); if continuation != nil { finish(FAError("网页跳转到不支持的地址")) }; return }
-        decisionHandler(.allow)
+        switch WebNavigationPolicy.decide(url: navigationAction.request.url, mainFrame: navigationAction.targetFrame?.isMainFrame) {
+        case .allow: decisionHandler(.allow)
+        case .ignore: decisionHandler(.cancel)
+        case .rejectMainPage:
+            if continuation != nil { finish(FAError("网页主页面跳转到不支持的地址，请换用公开 HTTPS 来源")) }
+            decisionHandler(.cancel)
+        }
     }
 }
 #if os(iOS)

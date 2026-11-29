@@ -63,8 +63,11 @@ public extension String {
 public func safeError(_ error: Error) -> String {
     if error is CancellationError || (error as? URLError)?.code == .cancelled { return "已停止，进度已保留" }
     if let e = error as? FAError { return e.message }
+    if let e = error as? ModelNetworkError { return e.errorDescription ?? "模型连接中断，进度已保存" }
     if error is DecodingError { return "返回数据格式不兼容，请检查模型的工具调用支持" }
     if let e = error as? URLError {
+        if e.code == .networkConnectionLost { return "连接在请求完成前中断，请稍后重试" }
+        if e.code == .notConnectedToInternet { return "当前网络不可用，请恢复连接后重试" }
         return e.code == .timedOut ? "网络等待超时，请稍后继续" : "网络连接未完成，请检查网络和接口地址"
     }
     return "操作未完成，请检查存储空间、连接设置后重试"

@@ -2,7 +2,7 @@ import Foundation
 import FrontierCore
 import FrontierCodex
 
-enum FaultMode: Sendable { case status(Int), wrongMIME, truncated, malformed, pending, network(URLError.Code), completed }
+enum FaultMode: Sendable { case status(Int), wrongMIME, truncated, interrupted, malformed, pending, network(URLError.Code), completed }
 final class FaultState: @unchecked Sendable {
     private let lock = NSLock()
     private var mode = FaultMode.completed
@@ -24,12 +24,13 @@ final class RelayFaultProtocol: URLProtocol, @unchecked Sendable {
         let body: String
         switch mode {
         case .completed: body = "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n"
-        case .truncated, .pending: body = "data: {\"type\":\"response.created\",\"response\":{\"status\":\"in_progress\"}}\n\n"
+        case .truncated, .interrupted, .pending: body = "data: {\"type\":\"response.created\",\"response\":{\"status\":\"in_progress\"}}\n\n"
         case .malformed: body = "data: {broken-json\n\n"
         default: body = "{\"message\":\"PRIVATE provider detail must never enter user errors\"}"
         }
         client?.urlProtocol(self, didLoad: Data(body.utf8))
         if case .pending = mode { return }
+        if case .interrupted = mode { client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost)); return }
         client?.urlProtocolDidFinishLoading(self)
     }
     override func stopLoading() {}
@@ -68,7 +69,7 @@ final class RelayFaultProtocol: URLProtocol, @unchecked Sendable {
     relay.stop(); relay.stop()
     do { _ = try await relay.start(); throw CancellationError() } catch is FAError { t.count += 1 }
     let client = URLSession(configuration: .ephemeral); defer { client.invalidateAndCancel() }
-    let cases: [(FaultMode, String?)] = [(.status(401), "API Key"), (.status(403), "权限"), (.status(404), "Responses"), (.status(429), "额度"), (.status(503), "暂时异常"), (.status(302), "重定向"), (.wrongMIME, "事件流"), (.truncated, "中断"), (.malformed, "损坏"), (.network(.notConnectedToInternet), "网络连接"), (.network(.serverCertificateUntrusted), "安全连接"), (.completed, nil)]
+    let cases: [(FaultMode, String?)] = [(.status(401), "API Key"), (.status(403), "权限"), (.status(404), "Responses"), (.status(429), "额度"), (.status(503), "暂时异常"), (.status(302), "重定向"), (.wrongMIME, "事件流"), (.truncated, "中断"), (.interrupted, "连接中断"), (.malformed, "损坏"), (.network(.notConnectedToInternet), "网络不可用"), (.network(.networkConnectionLost), "连接中断"), (.network(.timedOut), "超时"), (.network(.serverCertificateUntrusted), "安全连接"), (.completed, nil)]
     for (mode, expected) in cases {
         RelayFaultProtocol.state.configure(mode)
         let relay = try newRelay(); defer { relay.stop() }
@@ -79,6 +80,8 @@ final class RelayFaultProtocol: URLProtocol, @unchecked Sendable {
         request.timeoutInterval = 5
         _ = try? await client.data(for: request)
         try t.expect(RelayFaultProtocol.state.requests == 1, "fault fixture received one authenticated request")
+        if case .network(let code) = mode { try t.expect(relay.lastNetworkError == code, "relay preserves typed network error") }
+        if case .interrupted = mode { try t.expect(relay.lastNetworkError == .networkConnectionLost, "partial SSE retains recoverable transport error") }
         if let expected { try t.expect(relay.lastFailure?.contains(expected) == true, "specific provider failure: " + expected) }
         else { try t.expect(relay.lastFailure == nil && relay.lastStatus == 200, "completed stream relays successfully") }
         try t.expect(relay.lastFailure?.contains("PRIVATE") != true, "provider detail is not exposed")
@@ -106,6 +109,14 @@ final class RelayFaultProtocol: URLProtocol, @unchecked Sendable {
         do { _ = try await runtime.complete(settings: faults, key: "fixture-key", history: history, system: "Test", tools: tools); throw CancellationError() }
         catch let error as FAError { guard safeError(error).contains(expected) else { throw error } }
     }
+    RelayFaultProtocol.state.configure(.network(.networkConnectionLost))
+    do {
+        _ = try await runtime.complete(settings: faults, key: "fixture-key", history: history, system: "Test", tools: tools)
+        throw FAError("Disconnected CLI returned an answer")
+    } catch let error as ModelNetworkError {
+        guard error.code == .networkConnectionLost, NetworkRecovery.isTransient(error) else { throw error }
+    }
+    print("PASS: real CLI preserves a recoverable network failure through the relay.")
     FixtureProtocol.state.set([["content":"", "tool_calls":[["name":"set_plan", "arguments_json":"{\"content\":\"recovered\"}"]]]])
     let reply = try await runtime.complete(settings: settings, key: "fixture-key", history: history, system: "Test", tools: tools)
     guard reply.calls.count == 1, reply.calls[0].name == "set_plan", runtime.activity.isEmpty else { throw FAError("CLI did not recover after cancellation and provider errors") }
