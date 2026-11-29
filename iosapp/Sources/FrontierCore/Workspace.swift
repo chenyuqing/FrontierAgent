@@ -117,6 +117,18 @@ public struct SessionStore: Sendable {
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
         try encoder.encode(session).write(to: root.appendingPathComponent("sessions/" + session.id.uuidString + ".json"), options: [.atomic])
     }
+    public func delete(_ id: UUID) throws {
+        let base = root.standardizedFileURL.resolvingSymlinksInPath()
+        let paths = [base.appendingPathComponent("workspaces/" + id.uuidString),
+                     base.appendingPathComponent("sessions/" + id.uuidString + ".json")]
+        // Validate both paths before removing anything; never follow a replaced parent directory.
+        for path in paths {
+            guard path.resolvingSymlinksInPath().path == path.path else { throw FAError("会话路径无效，未删除") }
+        }
+        for path in paths where FileManager.default.fileExists(atPath: path.path) {
+            try FileManager.default.removeItem(at: path)
+        }
+    }
     public func sessions() throws -> [ResearchSession] {
         try FileManager.default.contentsOfDirectory(at: root.appendingPathComponent("sessions"), includingPropertiesForKeys: nil)
             .filter { $0.pathExtension == "json" }.compactMap { try? JSONDecoder().decode(ResearchSession.self, from: Data(contentsOf: $0)) }

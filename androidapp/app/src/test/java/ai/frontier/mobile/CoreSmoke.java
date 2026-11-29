@@ -38,6 +38,7 @@ public final class CoreSmoke {
         assertions += ParityChecks.run();
         assertions += WebChatChecks.run();
         assertions += ExampleChecks.run();
+        assertions += DeletionChecks.run();
         assertions += ReplyChecks.run();
         assertions += ResearchChecks.run();
         assertions += DocumentChecks.run();

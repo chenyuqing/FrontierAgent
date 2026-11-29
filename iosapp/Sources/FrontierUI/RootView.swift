@@ -8,6 +8,7 @@ public struct FrontierRootView: View {
     @ViewState<Bool> private var history = false
     @ViewState<Bool> private var evidence = false
     @ViewState<ResearchSource?> private var selectedSource: ResearchSource?
+    @ViewState<ResearchSession?> private var deletingSession: ResearchSession?
     private let compactPreview: Bool
     @Environment(\.scenePhase) private var scenePhase
     #if os(iOS)
@@ -38,15 +39,14 @@ public struct FrontierRootView: View {
                         Section { ForEach(Destination.allCases) { item in Label(item.title, systemImage: item.symbol).tag(item) } }
                         Section("最近研究") {
                             ForEach(model.sessions.prefix(20)) { session in
-                                Button { model.select(session.id); selection = .research } label: {
-                                    VStack(alignment: .leading, spacing: 5) { Text(session.title).lineLimit(2); Text(session.updatedAt, style: .date).font(.caption).foregroundStyle(.secondary) }
-                                }.buttonStyle(.plain).disabled(model.session.running)
+                                sessionRow(session)
                             }
                         }
                     }.navigationTitle("Frontier")
                         .toolbar { ToolbarItem { Button { model.newSession(); selection = .research } label: { Image(systemName: "square.and.pencil") }.accessibilityLabel("新建研究").disabled(model.session.running) } }
                         .safeAreaInset(edge: .bottom) { Button { model.showSettings = true } label: { Label("模型与设置", systemImage: "slider.horizontal.3").frame(maxWidth: .infinity, alignment: .leading).padding() }.buttonStyle(.plain) }
                         .navigationSplitViewColumnWidth(min: 210, ideal: 250, max: 320)
+                        .alert("删除对话？", isPresented: deletionPresented) { deletionActions } message: { Text(deletionMessage) }
                 } detail: { NavigationStack { destination(selection) } }
             } else {
                 TabView(selection: $selection) {
@@ -88,7 +88,7 @@ public struct FrontierRootView: View {
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 if item == .research && !sidebar {
-                    Button { history = true } label: { Image(systemName: "clock.arrow.circlepath") }.accessibilityLabel("研究历史")
+                    Button { model.persist(); history = true } label: { Image(systemName: "clock.arrow.circlepath") }.accessibilityLabel("研究历史")
                     Button { model.newSession() } label: { Image(systemName: "square.and.pencil") }.accessibilityLabel("新建研究").disabled(model.session.running)
                 }
                 Button { model.showSettings = true } label: { Image(systemName: "slider.horizontal.3") }.accessibilityLabel("模型与设置")
@@ -103,12 +103,42 @@ public struct FrontierRootView: View {
     private var historyView: some View {
         NavigationStack {
             List(model.sessions) { item in
-                Button { model.select(item.id); history = false; selection = .research } label: {
-                    VStack(alignment: .leading, spacing: 6) { Text(item.title).foregroundStyle(.primary); Text(item.updatedAt, style: .date).font(.caption).foregroundStyle(.secondary) }
-                }.disabled(model.session.running)
+                sessionRow(item)
             }.overlay { if model.sessions.isEmpty { ContentUnavailableView("还没有研究记录", systemImage: "clock", description: Text("你的研究会自动保存在设备上。")) } }
                 .navigationTitle("研究历史").toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { history = false } } }
+                .alert("删除对话？", isPresented: deletionPresented) { deletionActions } message: { Text(deletionMessage) }
         }.frame(minWidth: 280, minHeight: 400)
+    }
+    private var deletionPresented: Binding<Bool> {
+        Binding(get: { deletingSession != nil }, set: { if !$0 { deletingSession = nil } })
+    }
+    private var deletionMessage: String {
+        "“\(deletingSession?.title ?? "")”的对话、研究记录、导入资料副本、报告和生成图片将永久删除。已导出到其他位置的文件及模型设置不受影响。"
+    }
+    @ViewBuilder private var deletionActions: some View {
+        Button("取消", role: .cancel) { deletingSession = nil }
+        Button("删除", role: .destructive) {
+            guard let item = deletingSession else { return }
+            do { try model.deleteSession(item.id) } catch { model.notice = safeError(error) }
+            deletingSession = nil
+        }.accessibilityIdentifier("confirmDeleteSession")
+    }
+    private func sessionRow(_ item: ResearchSession) -> some View {
+        HStack(spacing: 8) {
+            Button { model.select(item.id); history = false; selection = .research } label: {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(item.title).foregroundStyle(.primary).lineLimit(2)
+                    HStack {
+                        Text(item.updatedAt, style: .date)
+                        if model.session.id == item.id { Text("· 当前对话") }
+                    }.font(.caption).foregroundStyle(.secondary)
+                }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            Button(role: .destructive) { deletingSession = item } label: {
+                Image(systemName: "trash").frame(width: 44, height: 44)
+            }.buttonStyle(.borderless).accessibilityLabel("删除对话：" + item.title)
+                .accessibilityIdentifier("deleteSession-" + item.id.uuidString)
+        }.disabled(model.session.running)
     }
 }
 

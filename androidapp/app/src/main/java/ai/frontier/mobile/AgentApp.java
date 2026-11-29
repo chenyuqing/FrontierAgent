@@ -127,6 +127,17 @@ public final class AgentApp extends Application {
         session = loaded; workspace = next; status = "已恢复会话"; draft = ""; save(); changed();
     }
 
+    public synchronized void deleteSession(File file) throws Exception {
+        if(busy)throw new IOException("请先停止当前任务再删除会话");
+        File directory=new File(getFilesDir(),"sessions").getCanonicalFile();
+        if(!file.getCanonicalFile().getParentFile().equals(directory)||!file.getName().endsWith(".json"))throw new IOException("会话路径无效");
+        UUID id=UUID.fromString(file.getName().substring(0,file.getName().length()-5));
+        if(!file.getName().equals(id+".json"))throw new IOException("会话标识无效");
+        boolean current=id.toString().equals(session.optString("id"));
+        SessionDeletion.delete(getFilesDir(),id);
+        if(current)newSession();else changed();
+    }
+
     synchronized void message(String role, String content) {
         try {
             JSONObject entry = new JSONObject().put("role", role).put("content", content);

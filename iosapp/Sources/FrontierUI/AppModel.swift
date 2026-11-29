@@ -126,6 +126,17 @@ enum KeyVault {
         do { session.updatedAt = Date(); try store?.save(session); sessions = try store?.sessions() ?? [] } catch { notice = safeError(error) }
     }
     public func newSession() { guard !session.running else { return }; persist(); session = ResearchSession(); refreshFiles() }
+    public func deleteSession(_ id: UUID) throws {
+        guard !session.running else { throw FAError("请先停止当前任务再删除会话") }
+        guard let store else { throw FAError("会话存储暂不可用") }
+        try store.delete(id)
+        if session.id == id {
+            session = ResearchSession()
+            files = []
+            refreshFiles()
+        }
+        sessions = try store.sessions()
+    }
     public func select(_ id: UUID) {
         guard !session.running else { return }; persist()
         do { if let loaded = try store?.load(id) { session = loaded; refreshFiles() } } catch { notice = safeError(error) }

@@ -13,6 +13,7 @@ import FrontierUI
 
 @MainActor func main() async throws {
     try checkConversationReadingPosition()
+    try checkSessionDeletion()
     var count = 0
     func expect(_ condition: @autoclosure () throws -> Bool, _ label: String) throws {
         guard try condition() else { throw FAError("验证失败：" + label) }; count += 1

@@ -185,6 +185,7 @@ let passage = "This is a verified source passage with enough continuous characte
     try await retryChecks(t, store: store)
     try await webChatChecks(t, store: store)
     try exampleChecks(t)
+    try deletionChecks(t, root: store.root)
     print("PASS: \(t.count) native core checks; no external model calls or credentials used.")
 }
 do { try await main() } catch { print("FAIL: \(error.localizedDescription)"); exit(1) }

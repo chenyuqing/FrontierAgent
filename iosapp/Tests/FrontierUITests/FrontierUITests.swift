@@ -89,6 +89,25 @@ final class FrontierUITests: XCTestCase {
         XCTAssertEqual(scroll.value as? String, "当前第 0 轮", "Selecting an example does not send it")
         attach(app, "research-example-draft")
     }
+    func testDeleteConversation() {
+        let app = launch(demo: true)
+        let history = app.buttons["研究历史"]
+        XCTAssertTrue(history.waitForExistence(timeout: 10)); history.tap()
+        let delete = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "deleteSession-")).firstMatch
+        XCTAssertTrue(delete.waitForExistence(timeout: 5)); attach(app, "history-delete-button"); delete.tap()
+        XCTAssertTrue(app.alerts["删除对话？"].waitForExistence(timeout: 3))
+        app.alerts.buttons["取消"].tap()
+        XCTAssertTrue(delete.exists)
+        delete.tap()
+        attach(app, "delete-confirmation")
+        app.alerts.buttons["confirmDeleteSession"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["还没有研究记录"].waitForExistence(timeout: 3))
+        attach(app, "conversation-deleted")
+        app.buttons["完成"].tap()
+        XCTAssertEqual(app.scrollViews["conversationScroll"].value as? String, "当前第 0 轮")
+        history.tap()
+        XCTAssertFalse(app.staticTexts["如何判断一份研究是否可靠？"].exists, "Deleted session must not reappear on save")
+    }
     func testAddGroupsAndSwitchModel() {
         let app = launch()
         app.buttons["模型与设置"].firstMatch.tap()

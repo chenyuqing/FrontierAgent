@@ -19,7 +19,7 @@ macOS、Windows、Android 和 iOS 客户端、Codex CLI 接入及移动端研究
 | 平台 | 当前状态 | 最低要求 | 模型调用 |
 | --- | --- | --- | --- |
 | Android | **0.6.2**，原生 Java UI；模拟器验证 | Android 8.0 / API 26，64 位 ARM64 或 x86_64 | Chat Completions / Responses；设备内官方 Codex CLI 0.172.0 |
-| iOS / iPadOS | **0.2.5 (8)**，原生 SwiftUI；已在 iPhone 真机覆盖安装 | iOS 17，ARM64 | Chat Completions、Responses；设备内 Codex CLI 0.130.0 |
+| iOS / iPadOS | **0.2.5 (9)**，原生 SwiftUI；已在 iPhone 真机覆盖安装 | iOS 17，ARM64 | Chat Completions、Responses；设备内 Codex CLI 0.130.0 |
 | macOS | **0.1.1 DMG**，原生 SwiftUI 客户端及 Python 桥接 | Apple Silicon，macOS 14+；另需本机 Python 3.12+ 环境 | 可配置模型；本机 Codex CLI |
 | Windows | **0.1.0 预览版**，原生 WPF；安装程序 / 便携 ZIP | Windows 10/11 x64、WSL2；另需 WSL 内 FA Python 环境 | 可配置模型；WSL 内 Codex CLI |
 | 桌面终端 | 上游 TUI + 本分支扩展 | Python 3.12+；macOS / Linux | 可配置模型；独立 `run-codex.sh` 入口 |
@@ -54,6 +54,7 @@ Git 保存源码、构建脚本与验证摘要，Android APK、Mac DMG 和 Windo
 | 数学与表格 | 原生 LaTeX 公式、对齐表格、横向滚动；保留原文 | 同左 |
 | 对话定位 | 滑动显示用户消息刻度，蓝点跟随阅读轮次，点击跳转，停下自动隐藏；一键回到底部 | 同左 |
 | 复制消息 | 发送内容、回复均有“复制”，保留完整原文 | 同左 |
+| 删除对话 | 历史列表右侧删除，确认后清理该会话及其本地文件 | 同左；iPad 侧栏也有删除按钮 |
 | 退到桌面 | 前台服务继续运行，显示任务通知 | iOS 26+ 申请持续执行；获准后可继续，旧系统只有短时保护 |
 | 自适应界面 | 手机 / 平板 / 横屏；模拟器验证 | iPhone / iPad 布局；iPad 验证待补 |
 

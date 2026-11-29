@@ -776,7 +776,15 @@ public final class MainActivity extends Activity {
                 LinearLayout item = row(); item.setMinimumHeight(dp(76)); item.setPadding(dp(4), dp(12), dp(4), dp(12)); item.setBackground(MobileUi.touch(this, Color.TRANSPARENT, 12, 0)); item.addView(icon("chat", MUTED, 20));
                 LinearLayout copy = column(); copy.setPadding(dp(14), 0, dp(8), 0); TextView title = text(saved.optString("title", "会话"), 14, INK); title.setMaxLines(2); title.setEllipsize(android.text.TextUtils.TruncateAt.END); copy.addView(title);
                 copy.addView(text(new java.text.SimpleDateFormat("MM月dd日 HH:mm", java.util.Locale.CHINA).format(new java.util.Date(file.lastModified())) + (saved.optString("id").equals(app.snapshot().optString("id")) ? " · 当前会话" : ""), 11, MUTED));
-                item.addView(copy, new LinearLayout.LayoutParams(0, -2, 1)); item.addView(icon("chevron", MUTED, 16)); item.setOnClickListener(v -> { try { app.load(file); dialog.dismiss(); showTab("对话"); } catch (Exception e) { error(e); } }); item.setFocusable(true); list.addView(item); divider(list);
+                item.addView(copy, new LinearLayout.LayoutParams(0, -2, 1)); item.addView(icon("chevron", MUTED, 16)); item.setOnClickListener(v -> { try { app.load(file); dialog.dismiss(); showTab("对话"); } catch (Exception e) { error(e); } }); item.setFocusable(true);
+                LinearLayout entry=row(); entry.addView(item,new LinearLayout.LayoutParams(0,-2,1));
+                Button delete=button("删除",v -> present(new AlertDialog.Builder(this).setTitle("删除对话？")
+                        .setMessage("“"+saved.optString("title","会话")+"”的对话、研究记录、导入资料副本、报告和生成图片将永久删除。已导出到其他位置的文件及模型设置不受影响。")
+                        .setNegativeButton("取消",null).setPositiveButton("删除",(d,w)->{
+                            try{app.deleteSession(file);dialog.dismiss();showTab("对话");history();toast("已删除对话");}catch(Exception e){error(e);}
+                        }).create()));
+                delete.setTag("delete-session-"+saved.optString("id"));delete.setContentDescription("删除对话："+saved.optString("title","会话"));
+                entry.addView(delete);list.addView(entry);divider(list);
             } catch (Exception ignored) { list.addView(text("有一条记录暂时无法读取", 12, MUTED)); }
         }
         present(dialog);
