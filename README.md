@@ -8,7 +8,7 @@
 由 [chenyuqing](https://github.com/chenyuqing) 维护。保留上游 Python/TUI 框架，新增原生
 macOS、Android 和 iOS 客户端、Codex CLI 接入及移动端研究流程。本仓库不代表 ApodexAI 官方发行版。
 
-[下载移动端 Release](https://github.com/chenyuqing/FrontierAgent/releases/tag/mobile-v0.6.0) · [安卓使用与构建](androidapp/README.md) · [iOS 使用与构建](iosapp/README.md) ·
+[下载 Release：Android / Mac](https://github.com/chenyuqing/FrontierAgent/releases/tag/mobile-v0.6.0) · [安卓使用与构建](androidapp/README.md) · [iOS 使用与构建](iosapp/README.md) · [Mac 安装说明](macapp/README.md) ·
 [开发日志](DEVLOG.md) · [验证记录](docs/mobile/VERIFICATION.md) ·
 [贡献指南](CONTRIBUTING.md) · [上游说明](README.upstream.md)
 
@@ -20,11 +20,12 @@ macOS、Android 和 iOS 客户端、Codex CLI 接入及移动端研究流程。�
 | --- | --- | --- | --- |
 | Android | **0.6.0**，原生 Java UI；模拟器验证 | Android 8.0 / API 26，64 位 ARM64 或 x86_64 | Chat Completions / Responses；设备内官方 Codex CLI 0.172.0 |
 | iOS / iPadOS | **0.2.3 (5)**，原生 SwiftUI；已在 iPhone 真机安装 | iOS 17，ARM64 | Chat Completions、Responses；设备内 Codex CLI 0.130.0 |
-| macOS | 原生 SwiftUI 客户端及 Python 桥接 | macOS 14+；Python 3.12+ | 可配置模型；本机 Codex CLI |
+| macOS | **0.1.0 DMG**，原生 SwiftUI 客户端及 Python 桥接 | Apple Silicon，macOS 14+；另需本机 Python 3.12+ 环境 | 可配置模型；本机 Codex CLI |
 | 桌面终端 | 上游 TUI + 本分支扩展 | Python 3.12+；macOS / Linux | 可配置模型；独立 `run-codex.sh` 入口 |
 
-这里只发布源码、构建脚本与验证摘要。APK/IPA、Apple 签名、Android 签名密钥及用户配置不在 Git 中。
-尚未发布 App Store / TestFlight 版本。构建自己的安装包请使用各端指南。
+Git 保存源码、构建脚本与验证摘要，Android APK 和 Mac DMG 通过 Releases 下载。
+安装包、签名密钥及用户配置不提交到 Git。Mac DMG 未捆绑 Python，使用前需按安装说明配置
+本机环境；当前仅 ad-hoc 签名，未经过 Apple 公证。iOS 尚未发布通用 IPA、App Store / TestFlight 版本。
 
 ## 手机端能做什么
 
@@ -120,10 +121,11 @@ CHANGELOG.md       保留的上游发布记录
 
 ## 验证与后续工作
 
-- Android：141 项核心断言；先前 Android 15 ARM64 模拟器通过 734 项界面断言。真实安卓设备及旧系统仍待验证。
-- iOS：146 项核心、82 项 CLI/转发、27 项设置检查；iPhone 真机通过切换模型后重试测试，并完成 Release 安装。
+- Android：157 项核心、35 项真实组件检查、8 组屏幕/字体共 621 项界面断言通过。真实安卓设备及旧系统仍待验证。
+- iOS：146 项核心、82 项 CLI/转发、27 项设置检查；iPhone 真机通过重试、发送/回复复制与短时后台测试，并完成 Release 安装。
+- macOS：97 项核心和 3 项真实子进程检查通过；DMG 验证与范围见 [Mac 说明](macapp/README.md)。
 - 大部分移动模型测试使用固定响应，不消耗真实模型额度；历史真实 CLI 测试和具体边界见 [验证记录](docs/mobile/VERIFICATION.md)。
-- 后续计划：两端模型管理功能对齐、iPad/真机安卓适配验证、发布签名与分发流程、更多文件格式。
+- 后续计划：iPad/真机安卓适配验证、发布签名与分发流程、更多文件格式。
 
 ## 开源与致谢
 

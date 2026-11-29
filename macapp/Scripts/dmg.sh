@@ -12,11 +12,20 @@
 set -euo pipefail
 
 CONFIGURATION="${1:-release}"
+case "${CONFIGURATION}" in debug|release) ;; *) echo "Usage: $0 [debug|release]" >&2; exit 2 ;; esac
 PACKAGE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_NAME="FrontierAgent"
 APP_BUNDLE="${PACKAGE_DIR}/${APP_NAME}.app"
 STAGING="${PACKAGE_DIR}/.build/dmg-staging"
-DMG_PATH="${PACKAGE_DIR}/${APP_NAME}.dmg"
+MOUNT_POINT=""
+cleanup() {
+  if [[ -n "${MOUNT_POINT}" ]]; then
+    hdiutil detach "${MOUNT_POINT}" -quiet || true
+    rmdir "${MOUNT_POINT}" 2>/dev/null || true
+  fi
+  rm -rf "${STAGING}"
+}
+trap cleanup EXIT
 
 cd "${PACKAGE_DIR}"
 
@@ -28,47 +37,19 @@ echo "==> Building the app"
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' \
   "${APP_BUNDLE}/Contents/Info.plist")"
 VOLUME_NAME="${APP_NAME} ${VERSION}"
+SUFFIX=""
+if [[ "${CONFIGURATION}" == "debug" ]]; then SUFFIX="-debug"; fi
+DMG_PATH="${PACKAGE_DIR}/dist/${APP_NAME}-macos-${VERSION}-arm64${SUFFIX}.dmg"
 
 echo "==> Staging"
 rm -rf "${STAGING}" "${DMG_PATH}"
-mkdir -p "${STAGING}"
+mkdir -p "${STAGING}" "${PACKAGE_DIR}/dist"
 # -R preserves the bundle's symlinks and, importantly, its code signature.
 cp -R "${APP_BUNDLE}" "${STAGING}/"
 ln -s /Applications "${STAGING}/Applications"
 
-# A short README in the image, because the app needs a FrontierAgent checkout to
-# do anything and discovering that after install is a bad first experience.
-cat > "${STAGING}/READ ME FIRST.txt" <<'EOF'
-FrontierAgent for macOS
-=======================
-
-This app is a native front end. It does NOT bundle Python — it drives the
-`frontier-agent` runtime from a FrontierAgent repository checkout.
-
-Before first launch you need:
-
-  1. A FrontierAgent checkout with its virtual environment created:
-         git clone <repo> && cd FrontierAgent
-         uv sync --extra dev
-
-  2. An API key in that checkout's .env file:
-         OPENAI_API_KEY=...
-         OPENAI_BASE_URL=...
-         OPENAI_MODEL=...
-
-On first launch the app asks for two folders:
-
-  • the checkout above
-  • a project folder for the agent to work in
-    (this must NOT be the checkout — the agent writes its runs there)
-
-Because the app is signed ad-hoc rather than notarised, macOS will refuse to
-open it on the first try. Right-click the app and choose Open, then confirm.
-
-A note on the sandbox: on macOS this runs the agent in `--native` mode, which is
-not an OS-level sandbox. Approved shell commands run with your user's full
-permissions. The approval prompt is the actual boundary — read what it asks for.
-EOF
+cp "${PACKAGE_DIR}/Resources/INSTALL.txt" "${STAGING}/READ ME FIRST.txt"
+cp "${APP_BUNDLE}/Contents/Resources/"{LICENSE,NOTICE,SOURCE.txt} "${STAGING}/"
 
 echo "==> Creating the disk image"
 # UDZO is the compressed read-only format expected for distribution.
@@ -94,14 +75,16 @@ if codesign --verify --deep --strict "${MOUNT_POINT}/${APP_NAME}.app" 2>/dev/nul
   echo "    app signature intact inside the image"
 else
   echo "    ERROR: the app's signature is broken inside the image" >&2
-  hdiutil detach "${MOUNT_POINT}" -quiet
-  rmdir "${MOUNT_POINT}"
   exit 1
 fi
 ARCHITECTURES="$(lipo -archs "${MOUNT_POINT}/${APP_NAME}.app/Contents/MacOS/FrontierAgentApp")"
 echo "    architectures: ${ARCHITECTURES}"
+[[ "${ARCHITECTURES}" == "arm64" ]]
+[[ "$(readlink "${MOUNT_POINT}/Applications")" == "/Applications" ]]
+cmp "${MOUNT_POINT}/READ ME FIRST.txt" "${PACKAGE_DIR}/Resources/INSTALL.txt"
 hdiutil detach "${MOUNT_POINT}" -quiet
 rmdir "${MOUNT_POINT}"
+MOUNT_POINT=""
 
 rm -rf "${STAGING}"
 

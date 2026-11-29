@@ -1,0 +1,43 @@
+FrontierAgent for macOS 0.1.0
+===========================
+
+系统：macOS 14 或更新版本，Apple Silicon（M 系列）。此包不支持 Intel Mac。
+这是原生 SwiftUI 桌面客户端，需要本机 FrontierAgent Python 运行环境。
+DMG 不包含 Python、Codex CLI、模型账号、密钥或用户会话。
+
+安装
+----
+1. 将 FrontierAgent.app 拖入 Applications。
+2. 本版本只有 ad-hoc 签名，未经过 Apple 公证。如果系统阻止首次打开，
+   确认下载来源后，到「系统设置 → 隐私与安全性」为该应用选择「仍要打开」。
+   不需要关闭系统 Gatekeeper。公司管理的设备可能不允许此操作。
+3. 准备 Git 和 uv。已有本项目运行环境的用户可以直接选择原仓库目录。
+   新用户在终端执行（需要联网下载 Python 和依赖）：
+
+     git clone --branch macos-v0.1.0 https://github.com/chenyuqing/FrontierAgent.git
+     cd FrontierAgent
+     uv sync --frozen
+
+   uv 安装文档：https://docs.astral.sh/uv/getting-started/installation/
+4. 首次打开 App，选择上述 FrontierAgent 文件夹，再选择一个独立的工作文件夹。
+   工作文件夹用于研究资料、会话和输出；不要选择源码仓库本身。
+5. 在 Settings 中配置服务商、模型和 API Key。也可按仓库 .env.example
+   配置本机 .env；不要把真实密钥上传到 GitHub 或分享给其他人。
+   使用 Codex 模型时，须另行安装并配置本机 Codex CLI。
+
+本客户端通过本机 Python 引擎运行桌面研究流程；获批的 shell 命令以当前用户
+权限执行。请按需要选择权限模式。手机端的功能与界面并非逐项相同。
+
+Source / license
+----------------
+Source: https://github.com/chenyuqing/FrontierAgent/tree/macos-v0.1.0
+Build instructions: macapp/README.md
+Exact build revision: SOURCE.txt (also inside the app's Contents/Resources)
+License: LICENSE and NOTICE. No Python or mobile guest runtime is redistributed
+inside this DMG. SwiftUI/AppKit are supplied by macOS.
+
+English: Requires macOS 14+, Apple Silicon, and a local FrontierAgent checkout
+with its Python environment (`uv sync --frozen`). Drag the app to Applications,
+then select the checkout and a separate working directory at first launch.
+Configure your provider in Settings. This build is ad-hoc signed and is not
+notarised; if blocked, review its source and use Privacy & Security > Open Anyway.

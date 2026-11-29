@@ -1,0 +1,4 @@
+.build/
+*.app/
+*.dmg
+Resources/AppIcon.icns

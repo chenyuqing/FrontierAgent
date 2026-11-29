@@ -20,6 +20,7 @@ C 桥接源码均在 `iosapp/Runtime` / `iosapp/Scripts` 中。
 ## 源码与二进制分发
 
 公开仓库包含 FA 源码和构建材料；Android APK 通过 GitHub Releases 分发，包含 Codex 的 LICENSE、NOTICE 与固定来源记录。
+macOS DMG 分发原生客户端，包含本项目 LICENSE / NOTICE 与源码提交号；不捆绑 Python、Codex 或移动端 guest 运行时，SwiftUI / AppKit 由 macOS 提供。Mac 源码标签为 `macos-v0.1.0`。
 iOS 目前只发布源码，不公开个人开发签名 IPA、预编译内核或 guest 文件系统。
 准备脚本从固定的官方或上游地址下载组件并校验哈希。运行脚本不会改变这些组件的许可。
 
