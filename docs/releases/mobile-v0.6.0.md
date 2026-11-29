@@ -28,6 +28,7 @@
 - Android：157 项核心检查、35 项真实组件检查、8 组屏幕/字体共 621 项界面断言通过。
 - iOS：146 项核心、82 项 CLI/转发、27 项设置检查通过；iPhone 真机验证发送/回复复制后粘贴原文，以及约 80 秒离线多步任务在后台完成。
 - macOS：100 项核心检查与 3 项真实 Python 子进程握手 / ping / 退出检查通过；本机 FA 工具实调 ego-browser 读取网页通过，33 项浏览器相关检查通过。DMG 构建后校验镜像、App 签名、ARM64 架构和启动；未验证 Intel、最低 macOS 14 设备与其他 Mac，不将本机启动等同于 Apple 公证或所有机器可用。
+- 共享浏览器调用层：[Windows / macOS 云端测试](https://github.com/chenyuqing/FrontierAgent/actions/runs/46243921072)各 6 项通过；Mac 设置页手动检测通过。Windows 测试使用本地命令 fixture，不代表完整 Windows 客户端或 Windows 真实浏览器已验收。
 - 本轮模型和图片使用离线 fixture，没有调用用户付费接口。Android 真机、x86_64 运行、iPad、各服务商生图兼容性、长时间联网后台、锁屏和低电量仍待验证；系统强制结束后不能保证继续。
 - 手机端是原生单代理研究流程，未移植桌面任意代码执行、PDF/Office 或 ego-browser。
 

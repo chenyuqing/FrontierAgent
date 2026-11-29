@@ -37,3 +37,7 @@ GitHub Actions 的 `Desktop browser transport` 在 macOS 与 Windows runner 上�
 子进程测试，包括带空格、`&`、`%` 的路径、中文脚本、环境隔离、取消和超时。
 测试使用本地 fixture，不安装或登录真实 Windows ego lite，因此实际 Windows 浏览器和
 完整 Windows FA 界面仍需后续验收。没有实体 Windows 电脑也可运行这些云端检查。
+
+2026-11-29：[CI 46243921072](https://github.com/chenyuqing/FrontierAgent/actions/runs/46243921072)
+在 Windows 与 macOS 上均通过 6 项调用层检查，源码提交 `343fe31`。本机 Mac 另通过
+FA 真实工具读取 ego lite 页面、设置页点击「检查安装」显示就绪。
