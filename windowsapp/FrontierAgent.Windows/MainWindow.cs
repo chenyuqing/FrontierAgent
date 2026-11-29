@@ -1,0 +1,202 @@
+using System.ComponentModel;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+using Microsoft.Win32;
+using FrontierAgent.Core;
+using static FrontierAgent.Windows.Controls;
+
+namespace FrontierAgent.Windows;
+
+internal sealed class MainWindow : Window
+{
+    private Settings settings;
+    private Conversation current = new();
+    private readonly List<Conversation> sessions;
+    private BridgeProcess? bridge;
+    private string signature = "";
+    private readonly BrowserHost browser = new();
+    private readonly ListBox history = new() { BorderThickness = new Thickness(0), Background = Brushes.Transparent };
+    private readonly StackPanel messages = new(), sidebar = new();
+    private readonly ScrollViewer scroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+    private readonly TextBox draft = new() { AcceptsReturn = true, MinHeight = 70, MaxHeight = 180, TextWrapping = TextWrapping.Wrap, Padding = new Thickness(12), VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+    private readonly ComboBox models = new() { MinWidth = 180, MaxWidth = 390, Padding = new Thickness(8) };
+    private readonly TextBlock status = Label("准备开始研究");
+    private readonly Button send, retry, stop;
+    private readonly DispatcherTimer timer;
+    private bool dirty, changing, closing;
+    private TaskCompletionSource<bool>? ready;
+    private string lastDiagnostic = "";
+    public MainWindow()
+    {
+        settings = Store.LoadSettings(); sessions = Store.Conversations();
+        Title = "FA · FrontierAgent"; Width = 1180; Height = 840; MinWidth = 820; MinHeight = 580;
+        FontFamily = new FontFamily("Segoe UI, Microsoft YaHei UI"); Foreground = new SolidColorBrush(Color.FromRgb(35, 39, 37)); Background = new SolidColorBrush(Color.FromRgb(248, 247, 244));
+        var layout = new DockPanel { Margin = new Thickness(20) }; Content = layout;
+        sidebar.Width = 208; sidebar.Margin = new Thickness(0, 0, 20, 0); DockPanel.SetDock(sidebar, Dock.Left); layout.Children.Add(sidebar);
+        sidebar.Children.Add(Label("FA", 32)); sidebar.Children.Add(Label("研究 · 推理 · 创作", 13));
+        sidebar.Children.Add(Button("＋ 新研究", async () => await NewAsync()));
+        sidebar.Children.Add(Button("设置", () => EditSettings()));
+        sidebar.Children.Add(Button("安装与使用说明", () => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "WINDOWS-README.md")) { UseShellExecute = true })));
+        sidebar.Children.Add(Label("最近研究", 12)); sidebar.Children.Add(history);
+        history.SelectionChanged += async (_, _) => { if (!changing && history.SelectedItem is Conversation c && c != current) await SelectAsync(c); };
+        var main = new DockPanel(); layout.Children.Add(main);
+        var top = new WrapPanel { Margin = new Thickness(0, 0, 0, 12) }; DockPanel.SetDock(top, Dock.Top); main.Children.Add(top);
+        top.Children.Add(models); models.SelectionChanged += (_, _) => { if (models.SelectedItem is ModelChoice c) { settings.GroupId = c.GroupId; settings.Model = c.Model; Store.SaveSettings(settings); } };
+        var mode = new ComboBox { ItemsSource = new[] { "深度研究", "团队研究" }, SelectedIndex = settings.Mode == "agent_team" ? 1 : 0, Margin = new Thickness(8, 0, 8, 0), Padding = new Thickness(8) };
+        mode.SelectionChanged += (_, _) => settings.Mode = mode.SelectedIndex == 1 ? "agent_team" : "react"; top.Children.Add(mode);
+        var efforts = new[] { "low", "medium", "high", "xhigh" }; var effort = new ComboBox { ItemsSource = new[] { "低", "中", "高", "极高" }, SelectedIndex = Math.Max(0, Array.IndexOf(efforts, settings.Effort)), Padding = new Thickness(8) };
+        effort.SelectionChanged += (_, _) => settings.Effort = efforts[effort.SelectedIndex]; top.Children.Add(effort);
+        var bottom = new StackPanel(); DockPanel.SetDock(bottom, Dock.Bottom); main.Children.Add(bottom);
+        bottom.Children.Add(status); bottom.Children.Add(draft);
+        var actions = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) }; bottom.Children.Add(actions);
+        send = Button("开始研究", async () => await SendAsync(false)); actions.Children.Add(send);
+        retry = Button("重试上一条", async () => await SendAsync(true)); actions.Children.Add(retry);
+        stop = Button("停止", async () => { if (bridge is not null) { await bridge.SendAsync(new { t = "stop" }); status.Text = "正在停止，请等待本轮工具完成…"; } }); actions.Children.Add(stop);
+        actions.Children.Add(Button("导出 Markdown", () => Export())); actions.Children.Add(Button("打开 output", () => Reveal()));
+        scroll.Content = messages; main.Children.Add(scroll);
+        draft.PreviewKeyDown += async (_, e) => { if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control) { e.Handled = true; await SendAsync(false); } };
+        timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) }; timer.Tick += (_, _) => { if (dirty) Render(); }; timer.Start();
+        Closing += OnClosing;
+        RefreshModels(); RefreshHistory(); Render();
+    }
+    private void RefreshModels()
+    {
+        var choices = ModelChoice.From(settings); models.ItemsSource = choices;
+        models.SelectedItem = choices.Find(c => c.GroupId == settings.GroupId && c.Model == settings.Model) ?? choices.FirstOrDefault();
+    }
+    private void RefreshHistory() { changing = true; history.ItemsSource = null; history.ItemsSource = sessions; history.SelectedItem = current; changing = false; }
+    private void EditSettings()
+    {
+        var window = new SettingsWindow(settings) { Owner = this };
+        if (window.ShowDialog() == true) { settings = window.Value; RefreshModels(); }
+    }
+    private async Task NewAsync()
+    {
+        if (current.Running) { MessageBox.Show(this, "请先停止当前研究。", "FA"); return; }
+        await DisconnectAsync(); current = new(); draft.Text = ""; RefreshHistory(); Render();
+    }
+    private async Task SelectAsync(Conversation c)
+    {
+        if (current.Running) { RefreshHistory(); MessageBox.Show(this, "请先停止当前研究。", "FA"); return; }
+        await DisconnectAsync(); current = c; Render();
+    }
+    private async Task DisconnectAsync()
+    {
+        var old = bridge; bridge = null; if (old is not null) await old.DisposeAsync(); browser.Dispose();
+    }
+    private async Task ConnectAsync()
+    {
+        var desired = JsonSerializer.Serialize(new { settings.GroupId, settings.Model, settings.Mode, settings.Effort, settings.Repository, settings.Workspace, settings.CodexExecutable, settings.PreferEgo, settings.BrowserExecutable, group = settings.SelectedGroup });
+        if (bridge is { Alive: true } && signature == desired) return;
+        await DisconnectAsync(); signature = desired;
+        var client = new BridgeProcess(); bridge = client; browser.Executable = settings.BrowserExecutable; ready = new(); lastDiagnostic = "";
+        client.Event += e => Dispatcher.BeginInvoke(() => Handle(client, e));
+        client.Diagnostic += _ => lastDiagnostic = "研究引擎启动失败。请在设置中检查环境、模型协议和 Codex 登录。";
+        client.Exited += code => Dispatcher.BeginInvoke(() =>
+        {
+            if (bridge != client) return;
+            ready?.TrySetResult(false);
+            if (current.Running) { current.Failed = true; current.Running = false; current.Entries.Add(new() { Role = "error", Text = lastDiagnostic.Length > 0 ? lastDiagnostic : $"研究进程已退出（{code}）。可以切换模型后重试。" }); dirty = true; }
+        });
+        await client.StartAsync(settings, current, File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Bridge/wsl_bootstrap.py")));
+        if (!await ready.Task.WaitAsync(TimeSpan.FromSeconds(45))) throw new IOException(lastDiagnostic.Length > 0 ? lastDiagnostic : "研究引擎没有就绪，请检查设置。");
+    }
+    private async Task SendAsync(bool isRetry)
+    {
+        if (current.Running) return;
+        var text = isRetry ? current.LastRequest : draft.Text.Trim(); if (text.Length == 0) return;
+        try
+        {
+            _ = settings.EnvironmentOverlay();
+            if (current.Workspace.Length == 0) { current.Workspace = settings.Workspace; current.Distribution = settings.Distribution; }
+            if (!sessions.Contains(current)) { sessions.Insert(0, current); RefreshHistory(); }
+            if (!isRetry) { current.Begin(text); draft.Clear(); } else { current.Failed = false; current.Running = true; current.Progress = "使用当前模型重试…"; }
+            Render(); await ConnectAsync();
+            await bridge!.SendAsync(new { t = "task", text }); Store.Save(current);
+        }
+        catch (Exception e)
+        {
+            await DisconnectAsync();
+            current.Running = false; current.Failed = true;
+            current.Entries.Add(new() { Role = "error", Text = e.Message }); current.Progress = "任务未完成，可切换模型重试";
+            Render();
+        }
+    }
+    private async void Handle(BridgeProcess source, JsonElement e)
+    {
+        if (source != bridge) return;
+        var type = e.Text("t");
+        if (type == "browser_request")
+        {
+            int.TryParse(e.Text("timeout_s"), out var timeout);
+            var output = await browser.InvokeAsync(e.Text("id"), e.Text("action"), e.Text("script"), timeout);
+            if (source == bridge && source.Alive) await source.SendAsync(new { t = "browser_response", id = e.Text("id"), output });
+            return;
+        }
+        if (type == "browser_cancel") { browser.Cancel(e.Text("id")); return; }
+        if (type == "approval_request")
+        {
+            var w = new Window { Owner = this, Title = "FA · 工具执行确认", Width = 660, Height = 540, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+            var panel = new StackPanel { Margin = new Thickness(20) }; w.Content = new ScrollViewer { Content = panel };
+            panel.Children.Add(Label(e.Text("name"), 22)); panel.Children.Add(new TextBox { Text = e.Text("target") + "\n\n" + e.Text("reason") + "\n\n" + e.Text("preview"), IsReadOnly = true, TextWrapping = TextWrapping.Wrap, AcceptsReturn = true, MaxHeight = 300, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+            var confirm = Field(panel, e.Text("dangerous").Length > 0 ? "此操作有风险，输入 yes 后才能允许" : "可选反馈", "");
+            panel.Children.Add(Button("允许本次", () => { if (e.Text("dangerous").Length == 0 || confirm.Text == "yes") w.DialogResult = true; }));
+            panel.Children.Add(Button("拒绝", () => w.DialogResult = false));
+            bool approved = w.ShowDialog() == true;
+            if (source == bridge && source.Alive) await source.SendAsync(new { t = "approval_response", id = e.Text("id"), approved, feedback = approved ? "" : confirm.Text });
+            return;
+        }
+        current.Apply(e); if (type == "hello") ready?.TrySetResult(true); if (type == "error" && ready?.Task.IsCompleted == false) { lastDiagnostic = e.Text("msg"); ready.TrySetResult(false); }
+        dirty = true; if (type is "task_end" or "final" or "error") { Store.Save(current); RefreshHistory(); }
+    }
+    private void Render()
+    {
+        dirty = false; bool atEnd = scroll.VerticalOffset >= scroll.ScrollableHeight - 40;
+        messages.Children.Clear();
+        if (current.Entries.Count == 0) { messages.Children.Add(Label("从一个值得研究的问题开始", 28)); messages.Children.Add(Label("FA 会拆解问题、检索来源、调用工具并整理报告。\n首次使用请在设置中检查 WSL 研究环境并添加模型。")); }
+        foreach (var entry in current.Entries)
+        {
+            if (entry.Text.Length == 0) continue;
+            if (entry.Role is "tool" or "thinking" or "plan" or "note")
+            {
+                // Keep tool output inspectable without rebuilding thousands of controls.
+                var expand = new Expander { Header = entry.Role == "thinking" ? "推理过程" : entry.Text.Split('\n')[0], Margin = new Thickness(0, 4, 0, 8) };
+                expand.Expanded += (_, _) => { if (expand.Content == null) expand.Content = new TextBox { Text = entry.Text, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 360, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }; }; messages.Children.Add(expand); continue;
+            }
+            var panel = new StackPanel { Margin = new Thickness(14) };
+            var heading = new DockPanel(); heading.Children.Add(Label(entry.Role == "user" ? "我" : entry.Role == "report" ? "研究报告" : entry.Role == "error" ? "需要处理" : "FA", 12));
+            var copy = Button("复制", () => Controls.Copy(entry.Text)); copy.HorizontalAlignment = HorizontalAlignment.Right; heading.Children.Add(copy); panel.Children.Add(heading);
+            panel.Children.Add(Markdown.View(entry.Text));
+            messages.Children.Add(new Border { Child = panel, CornerRadius = new CornerRadius(12), Background = entry.Role == "user" ? new SolidColorBrush(Color.FromRgb(241, 235, 225)) : Brushes.White, BorderThickness = new Thickness(entry.Role == "error" ? 1 : 0), BorderBrush = Brushes.IndianRed, Margin = new Thickness(0, 5, 0, 12) });
+        }
+        status.Text = current.Progress; retry.Visibility = current.Failed && current.LastRequest.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        send.IsEnabled = !current.Running; retry.IsEnabled = !current.Running; stop.IsEnabled = current.Running;
+        if (atEnd) scroll.ScrollToEnd();
+    }
+    private void Export()
+    {
+        var dialog = new SaveFileDialog { FileName = "FA-report.md", Filter = "Markdown|*.md" };
+        if (dialog.ShowDialog(this) == true) File.WriteAllText(dialog.FileName, current.Report.Length > 0 ? current.Report : current.Markdown(), new System.Text.UTF8Encoding(false));
+    }
+    private void Reveal()
+    {
+        if (!current.Outputs.StartsWith('/') || current.Distribution.IndexOfAny(['\\', '/']) >= 0) { MessageBox.Show(this, "当前会话还没有 output 目录。"); return; }
+        var path = "\\\\wsl.localhost\\" + current.Distribution + current.Outputs.Replace('/', '\\');
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe") { ArgumentList = { path } });
+    }
+    private async void OnClosing(object? sender, CancelEventArgs e)
+    {
+        if (closing) return;
+        if (current.Running)
+        {
+            e.Cancel = true; WindowState = WindowState.Minimized;
+            status.Text = "研究继续在后台运行；停止任务后可关闭应用。"; return;
+        }
+        e.Cancel = true; closing = true; timer.Stop(); Store.SaveSettings(settings); if (current.Entries.Count > 0) Store.Save(current);
+        await DisconnectAsync(); Close();
+    }
+}

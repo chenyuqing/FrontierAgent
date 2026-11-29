@@ -1,0 +1,57 @@
+name: Windows native desktop
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['windowsapp/**', 'frontier_agent/infra/desktop_browser_relay.py', '.github/workflows/windows-desktop.yml']
+  pull_request:
+    paths: ['windowsapp/**', '.github/workflows/windows-desktop.yml']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Core behavior and actual Windows browser launcher
+        run: dotnet run --project windowsapp/FrontierAgent.Checks -c Release
+      - name: Publish native x64 client
+        run: dotnet publish windowsapp/FrontierAgent.Windows -c Release -r win-x64 --self-contained true -o windowsapp/dist/app -p:DebugType=None -p:DebugSymbols=false
+      - name: Native math, three layout sizes, encrypted settings
+        shell: pwsh
+        run: |
+          $process = Start-Process windowsapp/dist/app/FrontierAgent.exe -ArgumentList '--render-check', "$PWD/windowsapp/artifacts" -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Native rendering checks failed: $($process.ExitCode)" }
+          if (-not (Test-Path windowsapp/artifacts/result.txt)) { throw 'Missing render check result' }
+          Get-Content windowsapp/artifacts/result.txt
+      - name: Assemble portable archive
+        shell: pwsh
+        run: |
+          Copy-Item THIRD_PARTY_NOTICES.md windowsapp/dist/app/
+          "Commit: $env:GITHUB_SHA" | Set-Content windowsapp/dist/app/SOURCE.txt
+          Compress-Archive -Path windowsapp/dist/app/* -DestinationPath windowsapp/dist/FrontierAgent-windows-0.1.0-x64.zip
+          $hash = (Get-FileHash windowsapp/dist/FrontierAgent-windows-0.1.0-x64.zip -Algorithm SHA256).Hash.ToLower()
+          "$hash  FrontierAgent-windows-0.1.0-x64.zip" | Set-Content windowsapp/dist/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-native-x64
+          path: |
+            windowsapp/dist/*.zip
+            windowsapp/dist/SHA256SUMS.txt
+            windowsapp/artifacts/
+  bridge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v4
+        with:
+          python-version: '3.12'
+      - run: uv sync --frozen --extra dev
+      - name: Real FA bridge and WSL bootstrap protocol
+        run: uv run pytest -q tests/test_desktop_browser_relay.py tests/test_windows_bootstrap.py apodex/tests/test_bridge.py

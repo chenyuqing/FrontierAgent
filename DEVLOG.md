@@ -1060,3 +1060,20 @@ CI 因此把它排在第二次 `uv sync` 之后。
 - `.env` 含真实 key（OPENAI / JUDGE / HF / SERPER / JINA / SUMMARY / READDOC / FATHOM 等），
   读写一律脱敏，不要把值写进任何日志或提交。
 - 不要将真实密钥粘贴进对话、日志、Issue 或公开截图；误暴露后应撤销并轮换。
+
+### 2026-11-29 · Windows native preview and desktop bridge
+
+Added a WPF native Windows client with WSL2 execution of the existing FA ReAct /
+Agent Team workflows. Includes model groups, manual model discovery, selected-model
+picker, reasoning effort, original-request retry, approvals, streaming/tool process,
+Markdown export and output-folder access. Settings are protected using Windows
+DPAPI. Windows ego-browser is called by the host over the trusted JSONL pipe; the
+WSL engine does not receive browser paths or Windows login state. Browser scripts
+remain stdin data and the host strips model credentials from browser children.
+
+Mac cross-compilation succeeds. Tests exercise actual framework bootstrap/import,
+hello/ping/shutdown, browser request correlation/cancel, selected-model behavior,
+retry state and Markdown parsing. `Windows native desktop` adds actual Windows
+launcher, WPF math/layout/DPAPI checks and self-contained x64 archive builds.
+Full WSL2 + real provider + real Windows ego lite remains unverified on a physical
+Windows machine. This preview requires WSL2 and separately installed FA dependencies.

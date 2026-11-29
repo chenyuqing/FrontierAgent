@@ -90,6 +90,13 @@ class BridgeRunner:
         self.control.on("shutdown", self._cmd_shutdown)
         self.control.on("ping", self._cmd_ping)
         self.control.on("set_permission_mode", self._cmd_permission_mode)
+        self.browser_relay = None
+        if os.environ.get("FRONTIER_AGENT_BROWSER_TRANSPORT") == "desktop_pipe":
+            from frontier_agent.infra.desktop_browser_relay import DesktopBrowserRelay, install
+
+            self.browser_relay = DesktopBrowserRelay(writer.emit)
+            install(self.browser_relay)
+            self.control.on("browser_response", self._cmd_browser_response)
 
     # ── lifecycle ────────────────────────────────────────────────────────
     def emit_hello(self) -> None:
@@ -149,6 +156,10 @@ class BridgeRunner:
             await self._await_current_task()
         finally:
             self.approver.cancel_all()
+            if self.browser_relay is not None:
+                from frontier_agent.infra.desktop_browser_relay import install
+
+                install(None)
             self.w.emit("exit", {"code": 0})
         return 0
 
@@ -260,6 +271,10 @@ class BridgeRunner:
 
     async def _cmd_ping(self, command: dict[str, Any]) -> None:
         self.w.emit("pong", {"echo": command.get("echo", "")})
+
+    async def _cmd_browser_response(self, command: dict[str, Any]) -> None:
+        if self.browser_relay is not None:
+            self.browser_relay.resolve(command)
 
     async def _cmd_permission_mode(self, command: dict[str, Any]) -> None:
         """Switch how much gets confirmed, effective on the next tool call.

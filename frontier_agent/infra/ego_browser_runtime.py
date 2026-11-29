@@ -24,6 +24,10 @@ _ENV_KEYS = {
 
 def ego_browser_executable(environ: Mapping[str, str] | None = None) -> str | None:
     env = os.environ if environ is None else environ
+    if env.get("FRONTIER_AGENT_BROWSER_TRANSPORT") == "desktop_pipe":
+        from frontier_agent.infra.desktop_browser_relay import active
+
+        return "desktop-pipe:ego-browser" if active() is not None else None
     configured = env.get("FRONTIER_AGENT_EGO_BROWSER_BIN", "").strip()
     if configured:
         return shutil.which(os.path.expanduser(configured), path=env.get("PATH", ""))
@@ -85,6 +89,13 @@ async def _stop(proc: asyncio.subprocess.Process) -> None:
 
 
 async def invoke(executable: str, action: str, script: str, timeout_s: int) -> str:
+    if executable == "desktop-pipe:ego-browser":
+        from frontier_agent.infra.desktop_browser_relay import active
+
+        relay = active()
+        if relay is None:
+            raise OSError("Desktop browser pipe is closed")
+        return await relay.invoke(action, script, timeout_s)
     proc: asyncio.subprocess.Process | None = None
     async with asyncio.timeout(timeout_s):
         while not ADMISSION.acquire(blocking=False):

@@ -1,0 +1,14 @@
+using System.Windows;
+namespace FrontierAgent.Windows;
+internal static class Program
+{
+    [STAThread]
+    public static int Main(string[] args)
+    {
+        var app = new Application();
+        app.DispatcherUnhandledException += (_, e) => { MessageBox.Show(e.Exception.Message, "FA"); e.Handled = true; };
+        if (args.Length == 2 && args[0] == "--render-check") return RenderChecks.Run(args[1]);
+        try { return app.Run(new MainWindow()); }
+        catch (Exception e) { MessageBox.Show(e.Message, "FA 启动失败"); return 1; }
+    }
+}
