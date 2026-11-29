@@ -71,7 +71,10 @@ public struct FrontierRootView: View {
             if url.scheme == "https" { showURL(url.absoluteString); return .handled }
             return .discarded
         })
-        .onChange(of: scenePhase) { _, phase in if phase == .background { model.backgrounded() } else if phase == .active { model.foregrounded() } }
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            model.sceneActivityChanged(phase == .active)
+            if phase == .background { model.backgrounded() } else if phase == .active { model.foregrounded() }
+        }
     }
     @ViewBuilder private func destination(_ item: Destination) -> some View {
         Group {

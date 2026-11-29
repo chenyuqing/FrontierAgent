@@ -60,6 +60,8 @@ enum KeyVault {
     private var backgroundID = UIBackgroundTaskIdentifier.invalid
     private let continuedResearch = ContinuedResearch()
     private var backgroundTesting = false
+    private var sceneIsActive = false
+    private var requestKeepsScreenAwake = false
     #if DEBUG
     public var backgroundFixtureResult = ""
     #endif
@@ -186,6 +188,8 @@ enum KeyVault {
             }
             session.running = true
             #if os(iOS)
+            requestKeepsScreenAwake = true
+            updateScreenAwake()
             backgroundStatus = ""
             if !isolated || backgroundTesting {
                 continuedResearch.begin(title: message, cancel: { [weak self] in self?.stop() }, status: { [weak self] in self?.backgroundStatus = $0 })
@@ -195,6 +199,8 @@ enum KeyVault {
                 await engine.run(message, resuming: resuming)
                 guard let self else { return }; self.task = nil; self.endBackground(); self.persist()
                 #if os(iOS)
+                self.requestKeepsScreenAwake = false
+                self.updateScreenAwake()
                 #if DEBUG
                 if self.backgroundTesting { self.backgroundFixtureResult = (UIApplication.shared.applicationState == .background ? "background" : "foreground") + (self.session.retryRequest == nil ? "-completed" : "-interrupted") }
                 #endif
@@ -214,7 +220,25 @@ enum KeyVault {
             persist()
         }
     }
-    public func stop() { task?.cancel(); browser.cancel() }
+    public func stop() {
+        task?.cancel(); browser.cancel()
+        #if os(iOS)
+        requestKeepsScreenAwake = false
+        updateScreenAwake()
+        #endif
+    }
+    public func sceneActivityChanged(_ active: Bool) {
+        #if os(iOS)
+        sceneIsActive = active
+        updateScreenAwake()
+        #endif
+    }
+    #if os(iOS)
+    private func updateScreenAwake() {
+        // Only an active request in the foreground may prevent automatic locking.
+        UIApplication.shared.isIdleTimerDisabled = sceneIsActive && requestKeepsScreenAwake
+    }
+    #endif
     private func writeConfiguration(_ next: ModelConfiguration) throws {
         guard configurationReady, let store else { throw FAError("模型设置未成功载入，请重新打开应用后再试") }
         try JSONEncoder().encode(next).write(to: store.root.appendingPathComponent("model-groups.json"), options: .atomic)
