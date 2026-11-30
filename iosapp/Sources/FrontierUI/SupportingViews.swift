@@ -1,6 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 import FrontierCore
+import PDFKit
 
 extension View {
     @ViewBuilder func apiKeyInput() -> some View {
@@ -26,25 +27,28 @@ struct FilesView: View {
     var body: some View {
         List {
             Section {
-                Button { importing = true } label: { Label("导入资料", systemImage: "plus.circle.fill") }.disabled(model.session.running).accessibilityIdentifier("importFiles")
-            } footer: { Text("支持文本、Markdown、CSV、JSON，每份最多 1 MB。PDF 和 Office 文件请先转换为文本。") }
+                Button { importing = true } label: { Label("导入资料", systemImage: "plus.circle.fill") }.disabled(model.session.running || model.importingFiles).accessibilityIdentifier("importFiles")
+                if model.importingFiles { ProgressView("正在提取资料文字…") }
+            } footer: { Text("文本、Markdown、CSV、JSON 最多 1 MB；PDF 最多 20 MB、200 页，提取文字最多 1 MB。保留原始页码；扫描件需要先做 OCR。") }
             fileSection("导入的资料", prefix: "inputs/", symbol: "doc.text")
             fileSection("报告与生成文件", prefix: "outputs/", symbol: "doc.richtext")
         }.overlay(alignment: .center) {
             if model.files.isEmpty { ContentUnavailableView("给研究添加一些线索", systemImage: "folder.badge.plus", description: Text("导入资料后，可以结合网页研究，\n也可以选择“仅导入资料”。")).allowsHitTesting(false).padding(.top, 80) }
         }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.plainText, .text, .json, .commaSeparatedText, UTType(filenameExtension: "md") ?? .plainText], allowsMultipleSelection: true) { result in
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf, .plainText, .text, .json, .commaSeparatedText, UTType(filenameExtension: "md") ?? .plainText], allowsMultipleSelection: true) { result in
             switch result { case .success(let urls): model.importFiles(urls); case .failure(let error): model.notice = safeError(error) }
         }
         .sheet(item: $selected) { file in
             NavigationStack {
                 ScrollView { Group {
-                    if file.isImage, let url = model.fileURL(file.path) { GeneratedImageView(url: url) }
+                    if file.path.hasSuffix(".pdf"), let url = model.fileURL(file.path) { PDFPreview(url: url).frame(minHeight: 600) }
+                    else if file.isImage, let url = model.fileURL(file.path) { GeneratedImageView(url: url) }
                     else if file.path.hasSuffix(".md") { MarkdownView(text: model.readFile(file.path)) }
                     else { Text(model.readFile(file.path)).font(.system(.callout, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
                 }.padding(20).frame(maxWidth: 800).frame(maxWidth: .infinity) }
                     .navigationTitle(file.name).toolbar {
                         ToolbarItem(placement: .confirmationAction) { Button("完成") { selected = nil } }
+                        ToolbarItem { if file.path.hasSuffix(".md") { PDFExportButton(model: model, path: file.path) } }
                         ToolbarItem { if let url = model.fileURL(file.path) { ShareLink(item: url) { Label("导出文件", systemImage: "square.and.arrow.up") } } }
                     }
             }.frame(minWidth: 280, minHeight: 420)

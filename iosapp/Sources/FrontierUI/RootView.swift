@@ -166,7 +166,7 @@ private struct ResearchView: View {
                     if let notebook = model.session.notebook { researchCard(notebook) }
                     ForEach(groups) { group in
                         VStack(alignment: .leading, spacing: 0) {
-                            if group.steps { StepGroup(items: group.items) } else if let item = group.items.first { message(item) }
+                            if group.steps { StepGroup(items: group.items, model: model) } else if let item = group.items.first { message(item) }
                         }.id(group.id).modifier(ConversationMessageTracking(id: group.id))
                     }
                     if model.session.running {
@@ -250,7 +250,8 @@ private struct ResearchView: View {
             HStack {
                 Button("查看证据", systemImage: "quote.bubble", action: showEvidence).font(.subheadline).disabled(notebook.sources.isEmpty)
                 Spacer()
-                if let url = model.fileURL(notebook.reportPath), notebook.done { ShareLink(item: url) { Label("导出", systemImage: "square.and.arrow.up") }.font(.subheadline) }
+                if notebook.done { PDFExportButton(model: model, path: notebook.reportPath) }
+                if let url = model.fileURL(notebook.reportPath), notebook.done { ShareLink(item: url) { Label("原文", systemImage: "square.and.arrow.up") }.font(.subheadline) }
             }
         }.padding(18).background(FAStyle.card, in: RoundedRectangle(cornerRadius: 18))
     }
@@ -301,17 +302,39 @@ private struct ResearchView: View {
 }
 private struct StepGroup: View {
     let items: [TranscriptItem]
+    @Bindable var model: AppModel
     var body: some View {
+        let steps = items.filter { $0.role == "tool" }
+        let failed = steps.filter { $0.success == false }.count
         DisclosureGroup {
             VStack(alignment: .leading, spacing: 14) {
                 ForEach(items) { item in
                     if item.role == "tool" {
                         DisclosureGroup {
-                            Text(item.detail ?? "").font(.caption.monospaced()).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
-                        } label: { Label(item.text, systemImage: item.success == true ? "checkmark.circle" : "exclamationmark.circle").foregroundStyle(item.success == true ? Color.secondary : FAStyle.accent) }
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text(item.detail ?? "").font(.caption.monospaced()).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                                if item.success == false, ["web_search", "web_open", "read_file"].contains(item.toolName ?? ""), item.toolTarget?.isEmpty == false {
+                                    HStack {
+                                        Button("重新查找并继续") { model.continueAfterFailure(item, alternate: false) }
+                                        if item.toolName != "read_file" { Button("换来源继续") { model.continueAfterFailure(item, alternate: true) } }
+                                    }.buttonStyle(.bordered).disabled(model.session.running)
+                                    Text("保留已有证据，交给模型继续处理此处失败；运行中请先停止任务。").font(.caption2).foregroundStyle(.secondary)
+                                }
+                            }.padding(.top, 8)
+                        } label: {
+                            HStack(alignment: .top) {
+                                Image(systemName: item.success == true ? "checkmark.circle" : "exclamationmark.circle")
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(item.text)
+                                    if let target = item.toolTarget, !target.isEmpty { Text(URL(string: target)?.host ?? target).font(.caption).lineLimit(2) }
+                                }
+                                Spacer(minLength: 4)
+                                if let elapsed = item.elapsedSeconds { Text(String(format: "%.1f 秒", elapsed)).font(.caption.monospacedDigit()) }
+                            }.foregroundStyle(item.success == true ? Color.secondary : FAStyle.accent)
+                        }
                     } else { Text(item.text).font(.subheadline).foregroundStyle(.secondary) }
                 }
             }.padding(.top, 12)
-        } label: { Label("\(items.filter { $0.role == "tool" }.count) 个研究步骤", systemImage: "list.bullet.rectangle").font(.subheadline.weight(.medium)).foregroundStyle(.secondary) }
+        } label: { Label("\(steps.count) 个研究步骤 · \(steps.count - failed) 成功" + (failed > 0 ? " · \(failed) 失败" : ""), systemImage: "list.bullet.rectangle").font(.subheadline.weight(.medium)).foregroundStyle(.secondary) }
     }
 }

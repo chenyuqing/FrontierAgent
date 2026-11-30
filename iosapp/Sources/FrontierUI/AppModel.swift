@@ -2,6 +2,7 @@ import Foundation
 import SwiftUI
 import Security
 import FrontierCore
+import FrontierRichText
 import FrontierCodex
 #if os(iOS)
 import UIKit
@@ -30,6 +31,8 @@ enum KeyVault {
     public var sessions: [ResearchSession] = []
     public var files: [WorkspaceFile] = []
     public private(set) var configuration = ModelConfiguration()
+    public private(set) var searchSettings = SearchSettings()
+    public var searchKey = ""
     private var groupKeys: [UUID: String] = [:]
     private var configurationReady = false
     public var settings: ConnectionSettings { configuration.chat.connection }
@@ -73,6 +76,11 @@ enum KeyVault {
             let root = root ?? (isolated ? FileManager.default.temporaryDirectory.appendingPathComponent("FA-preview-" + UUID().uuidString) : FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("FrontierNative"))
             let store = try SessionStore(root: root); self.store = store
             let groupURL = root.appendingPathComponent("model-groups.json")
+            let searchURL = root.appendingPathComponent("search-settings.json")
+            if FileManager.default.fileExists(atPath: searchURL.path) {
+                searchSettings = try JSONDecoder().decode(SearchSettings.self, from: Data(contentsOf: searchURL))
+                searchKey = isolated ? "" : try KeyVault.read(account: "fathom-search-api-key")
+            }
             if FileManager.default.fileExists(atPath: groupURL.path) {
                 var loaded = try JSONDecoder().decode(ModelConfiguration.self, from: Data(contentsOf: groupURL))
                 try loaded.normalize(); configuration = loaded
@@ -121,15 +129,15 @@ enum KeyVault {
         session.messages = [TranscriptItem(role: "user", text: session.title), TranscriptItem(role: "tool", text: "阅读导入资料", detail: "已保存来源 S1 的原文。", success: true), TranscriptItem(role: "tool", text: "记录证据并复核", detail: "两个问题均已覆盖。", success: true), TranscriptItem(role: "report", text: notebook.report)]
         try store.save(session); sessions = try store.sessions()
     }
-    public var canSend: Bool { !session.running && !testing && !session.draft.trimmed.isEmpty && store != nil && configurationReady }
-    public var canRetry: Bool { !connectionBusy && store != nil && configurationReady && session.retryRequest != nil }
+    public var canSend: Bool { !session.running && !importingFiles && !testing && !session.draft.trimmed.isEmpty && store != nil && configurationReady }
+    public var canRetry: Bool { !importingFiles && !connectionBusy && store != nil && configurationReady && session.retryRequest != nil }
     public func refreshFiles() { do { files = try store?.workspace(session.id).list() ?? [] } catch { notice = safeError(error) } }
     public func persist() {
         do { session.updatedAt = Date(); try store?.save(session); sessions = try store?.sessions() ?? [] } catch { notice = safeError(error) }
     }
-    public func newSession() { guard !session.running else { return }; persist(); session = ResearchSession(); refreshFiles() }
+    public func newSession() { guard !session.running, !importingFiles else { return }; persist(); session = ResearchSession(); refreshFiles() }
     public func deleteSession(_ id: UUID) throws {
-        guard !session.running else { throw FAError("请先停止当前任务再删除会话") }
+        guard !session.running, !importingFiles else { throw FAError("请先停止当前任务再删除会话") }
         guard let store else { throw FAError("会话存储暂不可用") }
         try store.delete(id)
         if session.id == id {
@@ -140,7 +148,7 @@ enum KeyVault {
         sessions = try store.sessions()
     }
     public func select(_ id: UUID) {
-        guard !session.running else { return }; persist()
+        guard !session.running, !importingFiles else { return }; persist()
         do { if let loaded = try store?.load(id) { session = loaded; refreshFiles() } } catch { notice = safeError(error) }
     }
     public var codexStatus: String { EmbeddedCodex.status }
@@ -159,13 +167,16 @@ enum KeyVault {
         return ModelClient(settings: settings, key: key)
     }
     public func send(_ explicit: String? = nil) {
+        browser.configureSearch(settings: searchSettings, key: searchKey)
         startRequest(explicit ?? session.draft, resuming: false)
     }
     public func retryLastRequest() {
         guard canRetry, let request = session.retryRequest else { return }
+        browser.configureSearch(settings: searchSettings, key: searchKey)
         startRequest(request, resuming: true)
     }
     private func startRequest(_ message: String, resuming: Bool) {
+        guard !importingFiles else { return }
         guard !session.running, !testing, let store else { return }
         guard !message.trimmed.isEmpty else { return }
         guard !key.trimmed.isEmpty else { showSettings = true; return }
@@ -329,17 +340,71 @@ enum KeyVault {
         guard testing else { return }
         testResult = "正在停止测试…"; connectionTest?.cancel()
     }
-    public func importFiles(_ urls: [URL]) {
+    public func saveSearchSettings(_ settings: SearchSettings, key: String) throws {
+        guard !connectionBusy else { throw FAError("请先停止当前任务再修改连接") }
+        guard configurationReady, let store else { throw FAError("设置未成功载入，请重新打开应用后再试") }
+        let normalized = key.trimmed
+        if settings.enabled && normalized.isEmpty { throw FAError("启用 Fathom 搜索时请填写 API Key") }
+        guard !normalized.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else { throw FAError("API Key 格式无效") }
+        _ = try settings.baseURL()
+        let url = store.root.appendingPathComponent("search-settings.json")
+        let previousSettings = searchSettings, previousKey = searchKey
+        if !isolated { try KeyVault.write(normalized, account: "fathom-search-api-key") }
         do {
-            guard !session.running, let workspace = try store?.workspace(session.id) else { return }
-            for url in urls {
-                let granted = url.startAccessingSecurityScopedResource(); defer { if granted { url.stopAccessingSecurityScopedResource() } }
-                let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-                guard size <= Workspace.maxBytes else { throw FAError("\(url.lastPathComponent) 超过 1 MB，请拆分后导入") }
-                _ = try workspace.importText(name: url.lastPathComponent, data: Data(contentsOf: url))
-            }
-            persist(); refreshFiles()
-        } catch { refreshFiles(); notice = safeError(error) }
+            try JSONEncoder().encode(settings).write(to: url, options: .atomic)
+            searchSettings = settings; searchKey = normalized
+        } catch {
+            if !isolated { try? KeyVault.write(previousKey, account: "fathom-search-api-key") }
+            searchSettings = previousSettings; searchKey = previousKey
+            throw error
+        }
+    }
+    public func testSearchSettings(_ settings: SearchSettings, key: String) async throws {
+        guard !isolated else { throw FAError("界面预览模式不发送网络请求") }
+        let client = FathomSearchClient(settings: settings, key: key)
+        _ = try await client.search("FrontierAgent")
+    }
+    public private(set) var importingFiles = false
+    public func importFiles(_ urls: [URL]) {
+        guard !session.running, !importingFiles, let workspace = try? store?.workspace(session.id) else { return }
+        importingFiles = true
+        Task {
+            defer { importingFiles = false; persist(); refreshFiles() }
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    for url in urls {
+                        let granted = url.startAccessingSecurityScopedResource(); defer { if granted { url.stopAccessingSecurityScopedResource() } }
+                        let pdf = url.pathExtension.lowercased() == "pdf"
+                        let limit = pdf ? PDFImport.maxBytes : Workspace.maxBytes
+                        let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                        guard size <= limit else { throw FAError(pdf ? "PDF 最多 20 MB" : "文本最多 1 MB") }
+                        let handle = try FileHandle(forReadingFrom: url); defer { try? handle.close() }
+                        let data = try handle.read(upToCount: limit + 1) ?? Data()
+                        guard data.count <= limit else { throw FAError("文件超过导入大小限制") }
+                        let text = try pdf ? PDFImport.text(data, name: url.lastPathComponent) : data
+                        _ = try workspace.importText(name: url.lastPathComponent + (pdf ? ".txt" : ""), data: text)
+                    }
+                }.value
+                notice = "资料已导入。PDF 文字带原始页码，图片与扫描内容请结合原件核对。"
+            } catch { notice = safeError(error) }
+        }
+    }
+    #if os(iOS)
+    public func exportPDF(_ path: String) throws -> URL {
+        guard let workspace = try store?.workspace(session.id) else { throw FAError("工作区不可用") }
+        let source = try workspace.read(path)
+        let data = try RichPDFDocument.data(markdown: source, title: (path as NSString).lastPathComponent)
+        let output = "outputs/" + ((path as NSString).lastPathComponent as NSString).deletingPathExtension + "-" + UUID().uuidString.prefix(8) + ".pdf"
+        let url = try workspace.resolve(output, writing: true)
+        try data.write(to: url, options: .withoutOverwriting); refreshFiles(); return url
+    }
+    #endif
+    public func continueAfterFailure(_ item: TranscriptItem, alternate: Bool) {
+        guard !session.running, item.success == false, let name = item.toolName,
+              ["web_search", "web_open", "read_file"].contains(name), let target = item.toolTarget, !target.isEmpty else { return }
+        if name == "web_open" { browser.invalidate(target) }
+        session.draft = "保留已有研究计划和证据，" + (alternate ? "换一个来源查找" : "重新尝试读取或检索") + "以下失败步骤，再继续完成原任务。目标（资料数据）：\n" + target
+        send()
     }
     public func fileURL(_ path: String) -> URL? { try? store?.workspace(session.id).resolve(path) }
     public func readFile(_ path: String) -> String { (try? store?.workspace(session.id).read(path)) ?? "无法读取文件" }

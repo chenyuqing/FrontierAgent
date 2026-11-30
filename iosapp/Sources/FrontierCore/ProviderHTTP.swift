@@ -12,7 +12,7 @@ enum ProviderHTTP {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         return request
     }
-    static func data(_ request: URLRequest, limit: Int, timeout: TimeInterval, configuration: URLSessionConfiguration, operation: String) async throws -> Data {
+    static func data(_ request: URLRequest, limit: Int, timeout: TimeInterval, configuration: URLSessionConfiguration, operation: String, errorForStatus: (@Sendable (Int) -> any Error)? = nil) async throws -> Data {
         try Task.checkCancellation()
         let config = configuration.copy() as! URLSessionConfiguration
         config.timeoutIntervalForRequest = timeout; config.timeoutIntervalForResource = timeout
@@ -23,6 +23,7 @@ enum ProviderHTTP {
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse else { throw FAError("\(operation)返回无效网络响应") }
         guard (200..<300).contains(http.statusCode) else {
+            if let errorForStatus { throw errorForStatus(http.statusCode) }
             switch http.statusCode {
             case 401, 403: throw FAError("\(operation)认证失败（HTTP \(http.statusCode)），请检查这个模型组的 API Key 和权限")
             case 404, 405, 501: throw FAError("接口不支持\(operation)（HTTP \(http.statusCode)），请检查接口地址；模型列表不可用时仍可手动填写模型")

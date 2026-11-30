@@ -22,6 +22,34 @@ import FrontierCore
     public private(set) var address = ""
     public private(set) var title = "资料浏览"
     public private(set) var busy = false
+    private var pages: [String: (page: JSONValue, date: Date)] = [:]
+    private var searchClient: FathomSearchClient?
+    public func configureSearch(settings: SearchSettings, key: String) {
+        searchClient = settings.enabled && !key.trimmed.isEmpty ? FathomSearchClient(settings: settings, key: key) : nil
+    }
+    package static let extractionScript = #"""
+(() => {
+ const host=location.hostname, bing=host==='bing.com'||host.endsWith('.bing.com');
+ const duck=host==='duckduckgo.com'||host.endsWith('.duckduckgo.com');
+ const search=(bing&&location.pathname==='/search')||(duck&&location.pathname.startsWith('/html'));
+ const nodes=search?Array.from(document.querySelectorAll(bing?'li.b_algo':'.result')):[];
+ const results=nodes.map(el=>{
+   const a=el.querySelector(bing?'h2 a[href]':'.result__a[href]'); if(!a)return null;
+   let url=a.href;
+   try {const u=new URL(url); const h=u.hostname;
+     if((h==='bing.com'||h.endsWith('.bing.com'))&&u.pathname.startsWith('/ck/a')) {
+       const v=u.searchParams.get('u'); if(v?.startsWith('a1')) {let s=v.slice(2).replace(/-/g,'+').replace(/_/g,'/');s+='='.repeat((4-s.length%4)%4);url=new TextDecoder().decode(Uint8Array.from(atob(s),c=>c.charCodeAt(0)));}
+     }
+     if(h==='duckduckgo.com'||h.endsWith('.duckduckgo.com'))url=u.searchParams.get('uddg')||url;
+   } catch {}
+   return {title:(a.innerText||'').trim().slice(0,240),url,snippet:(el.querySelector(bing?'.b_caption p':'.result__snippet')?.innerText||'').slice(0,700)};
+ }).filter(Boolean).slice(0,12);
+ const node=document.querySelector('main,article,[role="main"]')||document.body;
+ const text=(node?.innerText||'').slice(0,500000);
+ const challenge=!!document.querySelector('#challenge-form,#anomaly-form,.anomaly-modal,#b_captcha,iframe[src*="captcha"]')||/^(just a moment|access denied|verify you are human|验证您的身份)/i.test(document.title.trim());
+ return JSON.stringify({url:location.href,title:document.title.slice(0,300),text,results,challenge,search});
+})()
+"""#
     private var continuation: CheckedContinuation<Void, Error>?
     private var navigation: WKNavigation?
     private var generation = UUID()
@@ -64,31 +92,70 @@ import FrontierCore
     #endif
     public func show(_ url: String) async throws { try await load(Endpoint.web(url)) }
     public func search(_ query: String) async throws -> JSONValue {
-        var parts = URLComponents(string: "https://www.bing.com/search")!; parts.queryItems = [URLQueryItem(name: "q", value: query)]
-        try await load(parts.url!)
-        let script = #"""
-        (() => JSON.stringify(Array.from(document.querySelectorAll('li.b_algo')).slice(0,12).map(el => {
-          const a=el.querySelector('h2 a[href]'); if(!a) return null;
-          let url=a.href;
-          try { const u=new URL(url); const encoded=u.searchParams.get('u'); if(u.hostname.endsWith('bing.com') && u.pathname.startsWith('/ck/a') && encoded?.startsWith('a1')) { let s=encoded.slice(2).replace(/-/g,'+').replace(/_/g,'/'); s+='='.repeat((4-s.length%4)%4); url=new TextDecoder().decode(Uint8Array.from(atob(s),c=>c.charCodeAt(0))); } } catch {}
-          return {title:(a.innerText||'').slice(0,240),url,snippet:(el.querySelector('.b_caption p')?.innerText||'').slice(0,700)};
-        }).filter(Boolean)))()
-        """#
-        let data = try await scriptString(script)
-        let results = try JSONValue(json: data).array.filter { (try? Endpoint.web($0["url"].string)) != nil }
-        guard !results.isEmpty else { throw FAError("搜索页面未返回可读取结果，可能需要验证或受到访问限制。请换查询，或停止任务后在浏览页查看") }
-        return ["query": .string(query), "results": .array(results), "hint": "搜索片段不是证据，请 web_open 打开原始来源"]
+        guard !query.trimmed.isEmpty, query.count <= 500 else { throw FAError("搜索词需为 1–500 字符") }
+        if let searchClient {
+            do { return try await searchClient.search(query) }
+            catch {
+                guard searchClient.settings.browserFallback, error is CancellationError || !Task.isCancelled else { throw CancellationError() }
+                return try await browserSearch(query, initialFailure: safeError(error))
+            }
+        }
+        return try await browserSearch(query, initialFailure: nil)
     }
+    private func browserSearch(_ query: String, initialFailure: String?) async throws -> JSONValue {
+        var failures: [String] = []
+        if let initialFailure { failures.append("Fathom：" + initialFailure) }
+        for (provider, endpoint) in [("Bing", "https://www.bing.com/search"), ("DuckDuckGo", "https://html.duckduckgo.com/html/")] {
+            try Task.checkCancellation()
+            do {
+                var parts = URLComponents(string: endpoint)!; parts.queryItems = [URLQueryItem(name: "q", value: query)]
+                try await load(parts.url!)
+                let page = try JSONValue(json: await scriptString(Self.extractionScript))
+                guard page["challenge"] != .bool(true) else { throw FAError("搜索入口需要验证") }
+                let results = page["results"].array.filter { (try? Endpoint.web($0["url"].string)) != nil }
+                guard !results.isEmpty else { throw FAError("没有可读取的搜索结果") }
+                return ["query": .string(query), "provider": .string(provider), "results": .array(results), "fallback": .bool(!failures.isEmpty), "hint": "搜索片段不是证据，请 web_open 打开原始来源"]
+            } catch {
+                if error is CancellationError || Task.isCancelled { throw CancellationError() }
+                failures.append(provider + "：" + safeError(error))
+            }
+        }
+        throw FAError("搜索入口均未成功。\n" + failures.joined(separator: "\n") + "\n请换查询或直接提供公开 HTTPS 来源。")
+    }
+    private func cacheKey(_ url: String) -> String {
+        var parts = URLComponents(string: url); parts?.fragment = nil; return parts?.string ?? url
+    }
+    public func invalidate(_ url: String) { pages.removeValue(forKey: cacheKey(url)) }
     public func open(_ url: String, offset: Int) async throws -> JSONValue {
-        try await load(Endpoint.web(url))
-        let data = try await scriptString(#"""
-        (() => { const node=document.querySelector('main,article,[role="main"]')||document.body;
-          return JSON.stringify({url:location.href,title:document.title.slice(0,300),text:(node?.innerText||'').slice(0,500000)}); })()
-        """#)
-        let page = try JSONValue(json: data)
-        let actual = try Endpoint.web(page["url"].string)
-        guard page["text"].string.trimmed.count >= 40 else { throw FAError("网页正文为空或过短，请换来源，或停止任务后检查浏览页") }
-        return try Workspace.page(page["text"].string, url: actual.absoluteString, title: page["title"].string, offset: offset)
+        try Task.checkCancellation()
+        let requested = try Endpoint.web(url), key = cacheKey(requested.absoluteString)
+        if let cached = pages[key], Date().timeIntervalSince(cached.date) < 600 {
+            return try pageResult(cached.page, offset: offset)
+        }
+        let page: JSONValue
+        if let searchClient {
+            do { page = try await searchClient.extract(requested.absoluteString) }
+            catch {
+                // Search extraction is optional; preserve the regular browser as a usable fallback.
+                guard searchClient.settings.extractFallback else { throw error }
+                guard error is CancellationError || !Task.isCancelled else { throw CancellationError() }
+                try await load(requested)
+                page = try JSONValue(json: await scriptString(Self.extractionScript))
+            }
+        } else {
+            try await load(requested)
+            page = try JSONValue(json: await scriptString(Self.extractionScript))
+        }
+        _ = try Endpoint.web(page["url"].string)
+        guard page["challenge"] != .bool(true) else { throw FAError("此来源需要网站验证，请换用公开可读来源") }
+        guard page["text"].string.trimmed.count >= 40 else { throw FAError("网页正文为空或过短，请换来源") }
+        pages = pages.filter { Date().timeIntervalSince($0.value.date) < 600 }
+        if pages.count >= 8, let oldest = pages.min(by: { $0.value.date < $1.value.date })?.key { pages.removeValue(forKey: oldest) }
+        pages[key] = (page, Date())
+        return try pageResult(page, offset: offset)
+    }
+    private func pageResult(_ page: JSONValue, offset: Int) throws -> JSONValue {
+        try Workspace.page(page["text"].string, url: page["url"].string, title: page["title"].string, offset: offset)
     }
     private func scriptString(_ script: String) async throws -> String {
         try Task.checkCancellation()

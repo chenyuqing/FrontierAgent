@@ -17,6 +17,9 @@ public struct TranscriptItem: Codable, Identifiable, Sendable {
     public var success: Bool?
     public var researchID: UUID?
     public var imagePath: String?
+    public var toolName: String?
+    public var toolTarget: String?
+    public var elapsedSeconds: Double?
     public init(role: String, text: String, detail: String? = nil, success: Bool? = nil, researchID: UUID? = nil) {
         self.role = role; self.text = text; self.detail = detail; self.success = success; self.researchID = researchID
     }

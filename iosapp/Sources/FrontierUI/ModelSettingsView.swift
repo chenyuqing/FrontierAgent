@@ -20,6 +20,7 @@ struct SettingsView: View {
                 }
                 groups(.chat)
                 groups(.image)
+                FathomSettingsSection(model: model)
                 Section {
                     Label(model.codexStatus, systemImage: "cpu").font(.callout)
                     Button("检查内置 Codex") { model.checkCodexRuntime() }
@@ -68,6 +69,60 @@ struct SettingsView: View {
         } header: { Label(kind.title + "组", systemImage: kind.symbol) }
     }
     private func selected(_ group: ModelGroup) -> Bool { group.kind == .chat ? model.configuration.chatID == group.id : model.configuration.imageID == group.id }
+}
+
+private struct FathomSettingsSection: View {
+    @Bindable var model: AppModel
+    @ViewState<SearchSettings> private var settings: SearchSettings
+    @ViewState<String> private var key: String
+    @ViewState<String> private var result = ""
+    @ViewState<Bool> private var testing = false
+    @ViewState<Task<Void, Never>?> private var testTask = nil
+    init(model: AppModel) {
+        self.model = model
+        _settings = ViewState(initialValue: model.searchSettings)
+        _key = ViewState(initialValue: model.searchKey)
+    }
+    var body: some View {
+        Section {
+            Toggle("使用 Fathom 搜索", isOn: $settings.enabled).disabled(model.connectionBusy || testing)
+            TextField("搜索 API 根地址", text: $settings.endpoint).fieldInput().disabled(model.connectionBusy || testing)
+                .accessibilityIdentifier("fathomEndpoint")
+            SecureField("Fathom API Key（ft-…）", text: $key).apiKeyInput().disabled(model.connectionBusy || testing)
+                .accessibilityIdentifier("fathomApiKey")
+            Picker("搜索引擎", selection: $settings.engine) {
+                ForEach(SearchSettings.Engine.allCases, id: \.self) { Text($0.title).tag($0) }
+            }.disabled(model.connectionBusy || testing).accessibilityIdentifier("fathomEngine")
+            Toggle("Fathom 不可用时使用设备浏览器", isOn: $settings.browserFallback).disabled(model.connectionBusy || testing)
+            HStack {
+                Button(testing ? "正在测试…" : "测试搜索") { test() }.disabled(testing || model.connectionBusy || key.trimmed.isEmpty)
+                if testing { Button("停止", role: .cancel) { testTask?.cancel() } }
+                Spacer()
+                Button("保存搜索设置") { save() }.disabled(testing || model.connectionBusy)
+            }
+            if !result.isEmpty { Text(result).font(.callout).foregroundColor(result.contains("成功") ? .secondary : .red).accessibilityIdentifier("fathomTestResult") }
+        } header: { Label("联网搜索", systemImage: "magnifyingglass") } footer: {
+            Text("Fathom Key 只保存在设备钥匙串中。搜索结果只用于定位；打开来源时优先提取正文，失败则回退到设备浏览器。Fathom API 按服务商规则计费。")
+        }
+    }
+    private func save() {
+        do { try model.saveSearchSettings(settings, key: key); result = "搜索设置已保存。" }
+        catch { result = safeError(error) }
+    }
+    private func test() {
+        guard !testing else { return }
+        testing = true; result = "正在请求 Fathom 搜索…"
+        let currentSettings = settings, currentKey = key
+        testTask = Task {
+            defer { testing = false; testTask = nil }
+            do {
+                try await model.testSearchSettings(currentSettings, key: currentKey)
+                guard !Task.isCancelled else { return }
+                result = "Fathom 搜索成功，返回结果可供联网工具使用。"
+            } catch is CancellationError { result = "测试已停止。" }
+            catch { result = safeError(error) }
+        }
+    }
 }
 
 private struct GroupEditor: View {
