@@ -93,17 +93,19 @@ private struct FathomSettingsSection: View {
             Picker("搜索引擎", selection: $settings.engine) {
                 ForEach(SearchSettings.Engine.allCases, id: \.self) { Text($0.title).tag($0) }
             }.disabled(model.connectionBusy || testing).accessibilityIdentifier("fathomEngine")
-            Toggle("Fathom 不可用时使用设备浏览器", isOn: $settings.browserFallback).disabled(model.connectionBusy || testing)
+            Toggle("搜索失败时使用设备浏览器", isOn: $settings.browserFallback).disabled(model.connectionBusy || testing)
+            Toggle("正文提取失败时使用设备浏览器", isOn: $settings.extractFallback).disabled(model.connectionBusy || testing)
             HStack {
                 Button(testing ? "正在测试…" : "测试搜索") { test() }.disabled(testing || model.connectionBusy || key.trimmed.isEmpty)
                 if testing { Button("停止", role: .cancel) { testTask?.cancel() } }
                 Spacer()
                 Button("保存搜索设置") { save() }.disabled(testing || model.connectionBusy)
-            }
+            }.buttonStyle(.borderless)
             if !result.isEmpty { Text(result).font(.callout).foregroundColor(result.contains("成功") ? .secondary : .red).accessibilityIdentifier("fathomTestResult") }
         } header: { Label("联网搜索", systemImage: "magnifyingglass") } footer: {
-            Text("Fathom Key 只保存在设备钥匙串中。搜索结果只用于定位；打开来源时优先提取正文，失败则回退到设备浏览器。Fathom API 按服务商规则计费。")
+            Text("Key 保存在设备钥匙串。“测试搜索”用当前引擎查询 golang，可能消耗 API 额度。")
         }
+        .onDisappear { testTask?.cancel() }
     }
     private func save() {
         do { try model.saveSearchSettings(settings, key: key); result = "搜索设置已保存。" }
@@ -116,9 +118,9 @@ private struct FathomSettingsSection: View {
         testTask = Task {
             defer { testing = false; testTask = nil }
             do {
-                try await model.testSearchSettings(currentSettings, key: currentKey)
+                let count = try await model.testSearchSettings(currentSettings, key: currentKey)
                 guard !Task.isCancelled else { return }
-                result = "Fathom 搜索成功，返回结果可供联网工具使用。"
+                result = "Fathom 搜索成功，获得 \(count) 条可用结果。"
             } catch is CancellationError { result = "测试已停止。" }
             catch { result = safeError(error) }
         }

@@ -18,8 +18,8 @@ macOS、Windows、Android 和 iOS 客户端、Codex CLI 接入及移动端研究
 
 | 平台 | 当前状态 | 最低要求 | 模型调用 |
 | --- | --- | --- | --- |
-| Android | **0.6.2**，原生 Java UI；模拟器验证 | Android 8.0 / API 26，64 位 ARM64 或 x86_64 | Chat Completions / Responses；设备内官方 Codex CLI 0.172.0 |
-| iOS / iPadOS | **0.2.5 (10)**，原生 SwiftUI；已在 iPhone 真机覆盖安装 | iOS 17，ARM64 | Chat Completions、Responses；设备内 Codex CLI 0.130.0 |
+| Android | **0.7.0**，原生 Java UI；模拟器验证 | Android 8.0 / API 26，64 位 ARM64 或 x86_64 | Chat Completions / Responses；设备内官方 Codex CLI 0.172.0 |
+| iOS / iPadOS | **0.3.1 (15)**，原生 SwiftUI；iPhone 真机覆盖安装 | iOS 17，ARM64 | Chat Completions、Responses；设备内 Codex CLI 0.130.0 |
 | macOS | **0.1.1 DMG**，原生 SwiftUI 客户端及 Python 桥接 | Apple Silicon，macOS 14+；另需本机 Python 3.12+ 环境 | 可配置模型；本机 Codex CLI |
 | Windows | **0.1.0 预览版**，原生 WPF；安装程序 / 便携 ZIP | Windows 10/11 x64、WSL2；另需 WSL 内 FA Python 环境 | 可配置模型；WSL 内 Codex CLI |
 | 桌面终端 | 上游 TUI + 本分支扩展 | Python 3.12+；macOS / Linux | 可配置模型；独立 `run-codex.sh` 入口 |
@@ -34,14 +34,14 @@ Git 保存源码、构建脚本与验证摘要，Android APK、Mac DMG 和 Windo
 - **研究示例**：首页精选宏观经济、AI 架构和政策追踪，展开可见两个医学专题；参考 Apodex 示例并调整问题范围。点击填入可编辑草稿，按当地日期生成时间范围，保留当前模式，用户发送后才开始任务。
 - **有状态研究**：拆分问题 → 搜索/阅读原文 → 保存摘录和证据 → 检查缺口 → 生成带引用报告。
   普通文字总结不能直接冒充研究完成；证据不足会明确说明局限。
-- **资料研究**：导入 UTF-8 文本、Markdown、CSV、JSON；支持文件检索、长文分段阅读、继续深化和报告版本。
-- **可回查输出**：阅读 Markdown 报告、打开引用、查看保存的证据；从文件/资料页导出或分享。
+- **资料研究**：导入 UTF-8 文本、Markdown、CSV、JSON 和带文字层的 PDF（保留页码）；支持文件检索、长文分段阅读、继续深化和报告版本。
+- **可回查输出**：阅读 Markdown 报告、打开引用、查看保存的证据；从文件/资料页导出或分享，报告支持原生 PDF 分页、公式和宽表格。
 - **设备内 CLI**：Codex 负责调用模型，FA 执行研究工具。手机不依赖电脑或外部终端 App。
 - **本机保存**：会话和文件保存在设备；Android 用 Keystore、iOS 用 Keychain 保存模型密钥。
 
 两端主要操作已对齐，系统后台能力仍有区别：
 
-| 功能 | Android 0.6.2 | iOS 0.2.5 |
+| 功能 | Android 0.7.0 | iOS 0.3.1 |
 | --- | --- | --- |
 | 深度研究、证据、报告、继续深化 | 支持 | 支持 |
 | 普通对话按需联网 | 支持 FA 搜索与正文读取，直接接口 / CLI 均可调用 | 同左 |
@@ -55,13 +55,15 @@ Git 保存源码、构建脚本与验证摘要，Android APK、Mac DMG 和 Windo
 | 对话定位 | 滑动显示用户消息刻度，蓝点跟随阅读轮次，点击跳转，停下自动隐藏；一键回到底部 | 同左 |
 | 复制消息 | 发送内容、回复均有“复制”，保留完整原文 | 同左 |
 | 删除对话 | 历史列表右侧删除，确认后清理该会话及其本地文件 | 同左；iPad 侧栏也有删除按钮 |
+| 前台任务常亮、搜索备用入口、步骤耗时与恢复操作 | 支持 | 支持 |
+| PDF 导入 / 报告导出 | 文字层按页提取 / 原生 PDF 分享 | 同左 |
 | 退到桌面 | 前台服务继续运行，显示任务通知 | iOS 26+ 申请持续执行；获准后可继续，旧系统只有短时保护 |
 | 自适应界面 | 手机 / 平板 / 横屏；模拟器验证 | iPhone / iPad 布局；iPad 验证待补 |
 
 后台执行受系统资源、电量和用户操作影响，强制结束或系统回收后不能保证继续。
 已保存检查点可返回应用重试；后台验证是离线测试任务，尚未验证长时间联网、锁屏和低电量场景。
 
-手机端是原生单代理实现；桌面多代理、任意 shell/Python 执行、PDF/Office 处理和 ego-browser 尚未移植到手机。
+手机端是原生单代理实现；桌面多代理、任意 shell/Python 执行、完整 PDF/OCR/Office 处理和 ego-browser 尚未移植到手机。
 模型兼容性、工具调用质量和推理档位取决于服务商；联网搜索也受网站可用性影响。
 
 ## 界面

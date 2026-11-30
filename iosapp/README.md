@@ -1,10 +1,11 @@
 # FA 原生 iOS
 
-## 0.3.1（14）：可选 Fathom 搜索
+## 0.3.1（15）：可选 Fathom 搜索
 
-在“模型与设置 → 联网搜索”添加 Fathom API Key，选择自动、Google、Bing 或 Google + Bing；
-可测试搜索，并设置搜索失败回退到设备浏览器、正文提取失败回退到 WebKit。Key 保存在 iOS 钥匙串。
-搜索片段只用于定位，来源正文优先使用 Fathom Extract；API 请求可能产生服务商费用。
+在“模型与设置 → 联网搜索”添加 Fathom API Key，选择服务默认、Google、Bing 或 Google + Bing；
+测试按钮按文档默认请求 `/search?text=golang`，也会按所选引擎切换专用路径。搜索失败可回退
+到设备浏览器，正文提取失败可回退到 WebKit。Key 保存在 iOS 钥匙串。搜索片段只用于定位，
+来源正文优先使用 Fathom Extract；API 请求可能产生服务商费用。Bing 或上游繁忙时可能超时。
 
 ## 0.3.0（13）：研究恢复与 PDF
 

@@ -96,7 +96,8 @@ import FrontierCore
         if let searchClient {
             do { return try await searchClient.search(query) }
             catch {
-                guard searchClient.settings.browserFallback, error is CancellationError || !Task.isCancelled else { throw CancellationError() }
+                if error is CancellationError || (error as? URLError)?.code == .cancelled || Task.isCancelled { throw CancellationError() }
+                guard searchClient.settings.browserFallback else { throw error }
                 return try await browserSearch(query, initialFailure: safeError(error))
             }
         }
@@ -104,7 +105,7 @@ import FrontierCore
     }
     private func browserSearch(_ query: String, initialFailure: String?) async throws -> JSONValue {
         var failures: [String] = []
-        if let initialFailure { failures.append("Fathom：" + initialFailure) }
+        if let initialFailure { failures.append(initialFailure) }
         for (provider, endpoint) in [("Bing", "https://www.bing.com/search"), ("DuckDuckGo", "https://html.duckduckgo.com/html/")] {
             try Task.checkCancellation()
             do {
@@ -137,8 +138,8 @@ import FrontierCore
             do { page = try await searchClient.extract(requested.absoluteString) }
             catch {
                 // Search extraction is optional; preserve the regular browser as a usable fallback.
+                if error is CancellationError || (error as? URLError)?.code == .cancelled || Task.isCancelled { throw CancellationError() }
                 guard searchClient.settings.extractFallback else { throw error }
-                guard error is CancellationError || !Task.isCancelled else { throw CancellationError() }
                 try await load(requested)
                 page = try JSONValue(json: await scriptString(Self.extractionScript))
             }

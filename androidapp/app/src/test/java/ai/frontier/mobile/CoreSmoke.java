@@ -35,6 +35,7 @@ public final class CoreSmoke {
         public boolean cancelled() { return cancel; }
     }
     public static void main(String[] args) throws Exception {
+        assertions += RecoveryChecks.run();
         assertions += ParityChecks.run();
         assertions += WebChatChecks.run();
         assertions += ExampleChecks.run();
@@ -46,6 +47,20 @@ public final class CoreSmoke {
         require(Endpoint.completions("https://api.example.com/v1/chat/completions").endsWith("v1/chat/completions"), "full URL stable");
         for (String invalid : new String[]{"http://api.example.com", "https://key@example.com/v1", "https://example.com/?key=secret", "file:///etc/passwd"}) rejects(() -> Endpoint.completions(invalid));
         for (String invalid : new String[]{"file:///etc/passwd", "http://example.com", "https://127.0.0.1", "https://localhost", "https://example.local"}) rejects(() -> Endpoint.web(invalid));
+        require(FathomSearch.base("https://fathomsearch.xyz/").equals("https://fathomsearch.xyz"), "Fathom HTTPS root accepted");
+        require(FathomSearch.searchPath("automatic", "golang", true).equals("/search?text=golang")
+                && FathomSearch.searchPath("google", "golang", true).equals("/google/search?text=golang")
+                && FathomSearch.searchPath("bing", "golang", true).equals("/bing/search?text=golang")
+                && FathomSearch.searchPath("combined", "golang", true).equals("/mega/search?text=golang&engines=bing,google"), "Fathom test search matches documented paths");
+        for (String invalid : new String[]{"http://search.example", "https://search.example/docs", "https://search.example/?key=x", "https://127.0.0.1"}) rejects(() -> FathomSearch.base(invalid));
+        JSONObject searchFixture = new JSONObject().put("results", new JSONArray()
+                .put(new JSONObject().put("title", "Source").put("url", "https://one.example/a").put("snippet", "search hint"))
+                .put(new JSONObject().put("title", "Duplicate").put("url", "https://one.example/a#part"))
+                .put(new JSONObject().put("title", "Local").put("url", "https://127.0.0.1/private")));
+        require(FathomSearch.searchResult(searchFixture, "query").getJSONArray("results").length() == 1, "Fathom result filters unsafe sources and duplicates");
+        require(FathomSearch.extractResult(new JSONObject().put("data", new JSONObject().put("title", "Source")
+                .put("content", "Verified original source content. ".repeat(3)).put("url", "https://one.example/final")), "https://one.example/a").getString("url").equals("https://one.example/final"), "Fathom extraction accepted");
+        rejects(() -> FathomSearch.extractResult(new JSONObject().put("content", "Access denied " + "blocked ".repeat(10)), "https://one.example/a"));
         File root = Files.createTempDirectory("fa-mobile-tests").toFile();
         Workspace workspace = new Workspace(root);
         String input = workspace.importText("notes.txt", "安卓独立任务".getBytes(java.nio.charset.StandardCharsets.UTF_8));

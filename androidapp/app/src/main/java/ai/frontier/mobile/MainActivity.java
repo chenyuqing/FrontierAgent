@@ -89,6 +89,13 @@ public final class MainActivity extends Activity {
         if (app.browser != null && app.browser.view.getParent() instanceof ViewGroup parent) parent.removeView(app.browser.view);
         super.onDestroy();
     }
+    private boolean foreground;
+    @Override protected void onResume() { super.onResume(); foreground = true; updateScreenAwake(); }
+    @Override protected void onPause() { foreground = false; updateScreenAwake(); super.onPause(); }
+    private void updateScreenAwake() {
+        if (foreground && app != null && app.keepsScreenAwake()) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
     @Override protected void onStop() {
         if (connectionProbe != null) connectionProbe.cancel();
         if (modelLookup != null) modelLookup.cancel();
@@ -282,14 +289,16 @@ public final class MainActivity extends Activity {
         displayedCount = -1;
     }
 
+    private boolean lastRenderedBusy;
     private void refresh() {
+        updateScreenAwake();
         if (model == null) return;
         model.setText(app.settings.configured() ? app.settings.model() : "你的研究工作台");
         if (!"对话".equals(currentTab)) return;
         switchModel.setText((app.settings.model().isEmpty() ? "选择模型" : app.settings.model()) + " ▾"); switchModel.setEnabled(!app.busy());
         retryRequest.setVisibility(app.canRetry() ? View.VISIBLE : View.GONE);
         retryRequest.setText("重试上次请求 · " + (app.settings.model().isEmpty() ? "请先设置模型" : app.settings.model()));
-        state.setText(app.status()); state.setVisibility(app.busy() ? View.VISIBLE : View.GONE);
+        state.setText(app.importing() ? "正在提取资料文字…" : app.status()); send.setEnabled(!app.importing()); state.setVisibility(app.busy() ? View.VISIBLE : View.GONE);
         research.setText(AgentApp.MODES[app.mode()] + " ▾");
         send.setImageDrawable(new MobileUi.Icon(this, app.busy() ? "stop" : "send", Color.WHITE)); send.setContentDescription(app.busy() ? "停止任务" : "发送消息");
         JSONObject snapshot = app.snapshot(), notebook = snapshot.optJSONObject("research_state");
@@ -309,7 +318,8 @@ public final class MainActivity extends Activity {
         }
         String planText = snapshot.optString("plan"); plan.setText(planText); plan.setVisibility(planText.trim().isEmpty() || notebook != null || shortWindow ? View.GONE : View.VISIBLE);
         JSONArray messages = snapshot.optJSONArray("messages"); if (messages == null) return;
-        if (displayedCount == messages.length() && displayedSession.equals(snapshot.optString("id"))) return;
+        if (displayedCount == messages.length() && displayedSession.equals(snapshot.optString("id")) && lastRenderedBusy == app.busy()) return;
+        lastRenderedBusy = app.busy();
         boolean changedSession = !displayedSession.equals(snapshot.optString("id"));
         boolean atBottom = changedSession || transcript.getChildCount() == 0 || conversationNavigation.followsLatest();
         int previousPosition = chatScroll.getScrollY();
@@ -343,7 +353,7 @@ public final class MainActivity extends Activity {
                 boolean linked = notebook != null && (notebook.optString("id").equals(m.optString("research_id")) || !notebook.optString("report_path").isEmpty() && body.contains(notebook.optString("report_path")));
                 card.addView(linked ? MarkdownView.render(this, body, INK, GREEN, id -> sourceDetails(notebook, id)) : MarkdownView.render(this, body, INK, GREEN));
                 LinearLayout actions = row(); actions.addView(copyButton(body, false));
-                if (linked) actions.addView(button("查看证据", v -> researchDetails())); card.addView(actions);
+                if (linked) { actions.addView(button("查看证据", v -> researchDetails())); actions.addView(button("导出 PDF", v -> exportPDF(notebook.optString("report_path")))); } card.addView(actions);
             } else {
                 if (user) card.addView(MarkdownView.render(this, body, INK, GREEN));
                 TextView message = text(body, 15, user ? INK : GREEN); message.setTextIsSelectable(true); Linkify.addLinks(message, Linkify.WEB_URLS); message.setLinkTextColor(GREEN); if (!user) card.addView(message);
@@ -372,7 +382,17 @@ public final class MainActivity extends Activity {
                     boolean ok = m.optBoolean("success"); TextView label = text((ok ? "✓  " : "!  ") + contentText, 12, ok ? INK : GREEN); label.setPadding(dp(5), dp(10), dp(5), dp(10)); label.setMinimumHeight(dp(48));
                     TextView raw = text(m.optString("detail"), 12, MUTED); raw.setTextIsSelectable(true); raw.setPadding(dp(12), 0, dp(5), dp(12)); raw.setVisibility(ok ? View.GONE : View.VISIBLE);
                     Linkify.addLinks(raw, Linkify.WEB_URLS); raw.setLinkTextColor(GREEN); label.setOnClickListener(v -> raw.setVisibility(raw.getVisibility() == View.GONE ? View.VISIBLE : View.GONE));
-                    detail.addView(label); detail.addView(raw);
+                    detail.addView(label);
+                    if (m.optLong("elapsed_ms", -1) >= 0) detail.addView(text(String.format(java.util.Locale.ROOT, "%.1f 秒", m.optLong("elapsed_ms") / 1000.0), 11, MUTED));
+                    detail.addView(raw);
+                    String name = m.optString("tool_name"), target = m.optString("tool_target");
+                    if (!ok && !target.isEmpty() && java.util.Arrays.asList("web_search", "web_open", "read_file").contains(name)) {
+                        LinearLayout actions = row();
+                        Button retry = button("重新查找并继续", v -> continueAfterFailure(name, target, false)); retry.setEnabled(!app.busy()); actions.addView(retry);
+                        if (!name.equals("read_file")) { Button alternate = button("换来源继续", v -> continueAfterFailure(name, target, true)); alternate.setEnabled(!app.busy()); actions.addView(alternate); }
+                        detail.addView(actions);
+                        detail.addView(text("保留已有证据，交给模型继续处理此处失败。", 11, MUTED));
+                    }
                 } else { TextView activity = text(contentText, 12, MUTED); activity.setPadding(dp(5), dp(8), dp(5), dp(8)); detail.addView(activity); }
             }
         };
@@ -384,6 +404,13 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-1, -2); bp.bottomMargin = dp(16); transcript.addView(box, bp);
     }
 
+    private void continueAfterFailure(String name, String target, boolean alternate) {
+        if (app.busy()) return;
+        try {
+            if (name.equals("web_open")) app.browser.invalidate(target);
+            app.start("保留已有研究计划和证据，" + (alternate ? "换一个来源查找" : "重新尝试读取或检索") + "以下失败步骤，再继续完成原任务。目标（资料数据）：\n" + target);
+        } catch (Exception error) { error(error); }
+    }
     private void welcome() {
         gap(transcript, shortWindow ? 8 : 32);
         LinearLayout badge = row(); badge.addView(icon("spark", GREEN, 16)); TextView eyebrow = text("  从一个好问题开始", 12, GREEN); badge.addView(eyebrow); transcript.addView(badge); gap(transcript, 14);
@@ -541,7 +568,7 @@ public final class MainActivity extends Activity {
     private void files() {
         pageHeading("资料与成果", "收好每一份资料，也留住每一次发现。");
         LinearLayout actions = row(); Button add = button("导入资料", v -> importFile()); add.setTextColor(Color.WHITE); add.setBackground(MobileUi.touch(this, INK, 13, 0)); actions.addView(add);
-        TextView hint = text("  文本 · Markdown · CSV · JSON", 10, MUTED); hint.setMaxLines(2); actions.addView(hint, new LinearLayout.LayoutParams(0, -2, 1)); content.addView(actions); gap(content, 18);
+        TextView hint = text("  文本 · Markdown · CSV · JSON · PDF\nPDF：20 MB / 200 页；扫描件需先 OCR", 10, MUTED); hint.setMaxLines(2); actions.addView(hint, new LinearLayout.LayoutParams(0, -2, 1)); content.addView(actions); gap(content, 18);
         ScrollView scroller = scroll(); LinearLayout list = column(); list.setPadding(0, 0, 0, dp(16)); scroller.addView(list); content.addView(scroller, new LinearLayout.LayoutParams(-1, 0, 1));
         try {
             JSONArray files = app.workspace().list();
@@ -557,7 +584,7 @@ public final class MainActivity extends Activity {
                 for (int i = 0; i < files.length(); i++) {
                     JSONObject item = files.getJSONObject(i); String path = item.getString("path"); if (!path.startsWith(prefix)) continue;
                     LinearLayout file = row(); file.setMinimumHeight(dp(76)); file.setPadding(dp(14), dp(14), dp(12), dp(14)); file.setBackground(MobileUi.touch(this, Color.WHITE, 16, MobileUi.LINE));
-                    TextView type = text(path.endsWith(".md") ? "MD" : path.endsWith(".json") ? "{ }" : path.endsWith(".csv") ? "CSV" : "TXT", 10, path.endsWith(".md") ? GREEN : MUTED);
+                    TextView type = text(path.endsWith(".pdf") ? "PDF" : path.endsWith(".md") ? "MD" : path.endsWith(".json") ? "{ }" : path.endsWith(".csv") ? "CSV" : "TXT", 10, path.endsWith(".md") ? GREEN : MUTED);
                     type.setGravity(Gravity.CENTER); type.setTypeface(Typeface.MONOSPACE); type.setBackground(shape(path.endsWith(".md") ? MobileUi.TINT : MobileUi.SOFT, 10)); file.addView(type, new LinearLayout.LayoutParams(dp(40), dp(44)));
                     LinearLayout copy = column(); copy.setPadding(dp(12), 0, dp(10), 0); TextView name = text(new File(path).getName(), 13, INK); name.setMaxLines(2); name.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE); copy.addView(name);
                     long bytes = item.optLong("bytes"); copy.addView(text((bytes < 1024 ? bytes + " B" : String.format(java.util.Locale.ROOT, "%.1f KB", bytes / 1024.0)) + " · 点按预览与导出", 10, MUTED));
@@ -599,13 +626,17 @@ public final class MainActivity extends Activity {
     private void preview(String path) {
         try {
             View preview;
-            if (imageFile(path)) preview = imagePreview(path);
+            if (path.endsWith(".pdf")) preview = text("PDF 已生成，包含分页、公式和表格。可分享或导出到手机，用系统 PDF 阅读器查看。", 14, INK);
+            else if (imageFile(path)) preview = imagePreview(path);
             else {
                 String value = app.workspace().readAll(path);
                 JSONObject notebook = app.snapshot().optJSONObject("research_state");
                 boolean researchFile = notebook != null && notebook.optString("id").length() >= 8 && path.startsWith("outputs/research-" + notebook.optString("id").substring(0, 8));
                 if (path.endsWith(".md")) preview = researchFile ? MarkdownView.render(this, value, INK, GREEN, id -> sourceDetails(notebook,id)) : MarkdownView.render(this,value,INK,GREEN);
                 else { TextView plain = text(value,14,INK); plain.setTextIsSelectable(true); preview=plain; }
+            }
+            if (path.endsWith(".md")) {
+                LinearLayout panel = column(); panel.addView(button("生成并分享 PDF", v -> exportPDF(path))); panel.addView(preview); preview = panel;
             }
             preview.setPadding(dp(18),dp(12),dp(18),dp(12)); ScrollView scroll=new ScrollView(this);scroll.addView(preview);
             present(new AlertDialog.Builder(this).setTitle(new File(path).getName()).setView(scroll).setNegativeButton("关闭",null)
@@ -616,7 +647,15 @@ public final class MainActivity extends Activity {
                 }).create());
         } catch(Exception e){error(e);}
     }
-    private String mime(String path) { String p=path.toLowerCase(java.util.Locale.ROOT);return p.endsWith(".png")?"image/png":p.endsWith(".webp")?"image/webp":p.endsWith(".jpg")||p.endsWith(".jpeg")?"image/jpeg":p.endsWith(".json")?"application/json":"text/plain"; }
+    private void exportPDF(String path) {
+        try {
+            Workspace workspace = app.workspace();
+            String output = "outputs/" + new File(path).getName().replaceFirst("\\.md$", "") + "-" + java.util.UUID.randomUUID().toString().substring(0, 8) + ".pdf";
+            ReportPdf.write(this, workspace.readAll(path), new File(path).getName(), workspace.resolve(output, true));
+            shareFile(output);
+        } catch (Exception error) { error(error); }
+    }
+    private String mime(String path) { String p=path.toLowerCase(java.util.Locale.ROOT);return p.endsWith(".pdf")?"application/pdf":p.endsWith(".png")?"image/png":p.endsWith(".webp")?"image/webp":p.endsWith(".jpg")||p.endsWith(".jpeg")?"image/jpeg":p.endsWith(".json")?"application/json":"text/plain"; }
     private void shareFile(String path) throws Exception {
         File directory=new File(getCacheDir(),"shared/"+java.util.UUID.randomUUID());directory.mkdirs();File file=new File(directory,new File(path).getName());
         Files.copy(app.workspace().resolve(path,false).toPath(),file.toPath());
@@ -628,7 +667,7 @@ public final class MainActivity extends Activity {
     private void importFile() {
         if (app.busy()) { toast("请先停止任务，再导入资料"); return; }
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
-        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"text/*", "application/json"}); startActivityForResult(intent, IMPORT);
+        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"text/*", "application/json", "application/pdf"}); startActivityForResult(intent, IMPORT);
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
@@ -641,16 +680,40 @@ public final class MainActivity extends Activity {
                 try (var cursor = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
                     if (cursor != null && cursor.moveToFirst()) name = cursor.getString(0);
                 }
-                byte[] bytes;
-                try (InputStream stream = getContentResolver().openInputStream(uri)) {
-                    if (stream == null) throw new java.io.IOException("无法读取文件");
-                    bytes = ModelClient.readBounded(stream, Workspace.MAX_FILE_BYTES).getBytes(StandardCharsets.UTF_8);
-                }
-                String content = new String(bytes, StandardCharsets.UTF_8);
-                if (content.indexOf('\0') >= 0 || content.startsWith("%PDF") || (bytes.length > 1 && bytes[0] == 'P' && bytes[1] == 'K')) {
-                    throw new java.io.IOException("首版支持文本、Markdown、CSV 和 JSON；请把 PDF / Office 先转为文本");
-                }
-                String path = app.workspace().importText(name, bytes); app.draft = "请阅读 " + path + "，"; showTab("对话"); toast("已导入 " + path);
+                final String inputName = name;
+                final Workspace workspace = app.workspace();
+                final String sessionID = app.snapshot().optString("id");
+                if (!app.beginImport()) { toast("请等待当前操作完成"); return; }
+                toast("正在提取资料文字…");
+                app.importDocument(() -> {
+                    try {
+                        boolean pdf = inputName.toLowerCase(java.util.Locale.ROOT).endsWith(".pdf") || "application/pdf".equals(getContentResolver().getType(uri));
+                        byte[] bytes;
+                        try (InputStream stream = getContentResolver().openInputStream(uri); java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream()) {
+                            if (stream == null) throw new java.io.IOException("无法读取文件");
+                            byte[] chunk = new byte[8192]; int n, limit = pdf ? PdfImport.MAX_BYTES : Workspace.MAX_FILE_BYTES;
+                            while ((n = stream.read(chunk)) != -1) {
+                                if (Thread.currentThread().isInterrupted()) throw new InterruptedException("已停止导入");
+                                if (buffer.size() + n > limit) throw new java.io.IOException(pdf ? "PDF 最多 20 MB" : "文本最多 1 MB");
+                                buffer.write(chunk, 0, n);
+                            }
+                            bytes = buffer.toByteArray();
+                        }
+                        if (pdf) bytes = PdfImport.text(getApplicationContext(), bytes, inputName);
+                        else {
+                            String value = new String(bytes, StandardCharsets.UTF_8);
+                            if (value.indexOf('\0') >= 0 || value.startsWith("%PDF") || value.startsWith("PK")) throw new java.io.IOException("请导入 UTF-8 文本或扩展名为 .pdf 的文件");
+                        }
+                        String path = workspace.importText(inputName + (pdf ? ".txt" : ""), bytes);
+                        app.main.post(() -> {
+                            if (!isDestroyed()) {
+                                if (sessionID.equals(app.snapshot().optString("id"))) { app.draft = "请阅读 " + path + "，"; showTab("对话"); }
+                                toast("已导入 " + path + (pdf ? "（已保留页码，未识别图片）" : ""));
+                            }
+                        });
+                    } catch (Exception error) { app.main.post(() -> { if (!isDestroyed()) error(error); }); }
+                    finally { app.endImport(); }
+                });
             } else if (request == EXPORT && exportPath != null) {
                 try (var output = getContentResolver().openOutputStream(uri)) {
                     if (output == null) throw new java.io.IOException("无法写入导出位置");
@@ -680,9 +743,45 @@ public final class MainActivity extends Activity {
             for(ModelGroup g:app.settings.groups(kind))list.addView(button((selected!=null&&selected.id.equals(g.id)?"✓ ":"")+g.name+" · "+g.model+(g.enabled?"":"（已关闭）"),v->{dialog.dismiss();editGroup(g);}));
             list.addView(button(kind.equals("chat")?"添加对话模型组":"添加生图模型组",v->{ModelGroup g=new ModelGroup();g.kind=kind;dialog.dismiss();editGroup(g);}));gap(list,12);
         }
+        list.addView(button("联网搜索 · Fathom 设置",v->{dialog.dismiss();searchSettings();}));
         list.addView(text("仅点击获取按钮时请求模型列表。密钥独立加密保存在本机。",12,MUTED));
         list.addView(text("后台：退到桌面后使用任务通知继续运行；强制停止或系统回收仍可能中断。",12,MUTED));
         list.addView(text("Frontier · 0.6.0 · Native",11,MUTED));
+        dialog.setOnDismissListener(d->settingsVisible=false);present(dialog);
+    }
+    private void searchSettings() {
+        if(app.busy()) { toast("请先停止当前任务再修改连接"); return; }
+        settingsVisible=true;
+        LinearLayout form=column(); form.setPadding(dp(20),dp(8),dp(20),dp(12));
+        CheckBox enabled=new CheckBox(this); enabled.setText("使用 Fathom 搜索"); enabled.setChecked(app.settings.searchEnabled()); form.addView(enabled);
+        EditText endpoint=field(form,"HTTPS 搜索根地址",app.settings.searchEndpoint(),false);
+        EditText key=field(form,"Fathom API Key（留空保留）", "", true);
+        Spinner engine=new Spinner(this); String[] engines={"automatic","google","bing","combined"};
+        engine.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"服务默认","Google","Bing","Google + Bing"}));
+        engine.setSelection(Math.max(0,java.util.Arrays.asList(engines).indexOf(app.settings.searchEngine()))); form.addView(engine);
+        CheckBox browserFallback=new CheckBox(this); browserFallback.setText("搜索失败时回退到设备浏览器"); browserFallback.setChecked(app.settings.searchBrowserFallback()); form.addView(browserFallback);
+        CheckBox extractFallback=new CheckBox(this); extractFallback.setText("正文提取失败时回退到 WebView"); extractFallback.setChecked(app.settings.searchExtractFallback()); form.addView(extractFallback);
+        TextView result=text("Key 使用 Android Keystore 加密保存。测试搜索会实际调用 API，可能按 Fathom 规则计费。",12,MUTED); form.addView(result);
+        AlertDialog[] dialogRef=new AlertDialog[1];
+        final Button[] testButton=new Button[1];
+        Button test=button("测试搜索",v->{
+            try {
+                String secret=key.getText().toString().trim(); if(secret.isEmpty()) secret=app.settings.searchKey();
+                FathomSearch client=new FathomSearch(endpoint.getText().toString(),secret,engines[engine.getSelectedItemPosition()]);
+                result.setText("正在请求 Fathom…"); testButton[0].setEnabled(false);
+                providerWorker.execute(()->{String answer; try { JSONObject data=client.testSearch(); answer="Fathom 搜索成功，返回 "+data.getJSONArray("results").length()+" 条结果。"; }
+                    catch(Exception e){answer=AgentEngine.safeError(e);} String message=answer;
+                    app.main.post(()->{if(dialogRef[0].isShowing()){result.setText(message);testButton[0].setEnabled(true);}});});
+            } catch(Exception e){result.setText(AgentEngine.safeError(e));}
+        }); testButton[0]=test; test.setTag("test-fathom-search"); form.addView(test);
+        ScrollView scroller=scroll(); scroller.addView(form);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("联网搜索").setView(scroller).setPositiveButton("保存",null).setNegativeButton("取消",null).create(); dialogRef[0]=dialog;
+        dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            try { String secret=key.getText().toString().trim(); if(secret.isEmpty())secret=app.settings.searchKey();
+                app.settings.saveSearch(endpoint.getText().toString(),engines[engine.getSelectedItemPosition()],secret,enabled.isChecked(),browserFallback.isChecked(),extractFallback.isChecked());
+                dialog.dismiss(); refresh(); toast("联网搜索设置已保存");
+            } catch(Exception e){result.setText(AgentEngine.safeError(e));}
+        }));
         dialog.setOnDismissListener(d->settingsVisible=false);present(dialog);
     }
     private void editGroup(ModelGroup original) {

@@ -71,12 +71,22 @@ struct FailedImageGenerator: ImageGenerating {
         ["title": "duplicate", "url": "https://one.example/article#section", "snippet": "duplicate"],
         ["title": "local", "url": "https://127.0.0.1/private", "snippet": "private"]
     ]]).data()
+    for (engine, path, query) in [(SearchSettings.Engine.automatic, "/search", "text=golang"), (.google, "/google/search", "text=golang"), (.bing, "/bing/search", "text=golang"), (.combined, "/mega/search", "text=golang&engines=bing,google")] {
+        searchSettings.engine = engine
+        ProviderFixture.state.set(body: searchPayload)
+        let count = try await FathomSearchClient(settings: searchSettings, key: "fixture-probe", configuration: config).testSearch()
+        let request = ProviderFixture.state.requests[0]
+        try t.expect(count == 1 && request.url?.path == path && request.url?.query == query, "Fathom 测试使用文档最小请求和所选引擎路径")
+    }
+    searchSettings.engine = .combined
     ProviderFixture.state.set(body: searchPayload)
     let searchClient = FathomSearchClient(settings: searchSettings, key: "ft-test-fixture", configuration: config)
     let searchResult = try await searchClient.search("primary evidence")
     try t.expect(searchResult["results"].array.count == 1 && searchResult["provider"] == "Fathom", "搜索结果过滤不安全来源并去重")
     let searchRequest = ProviderFixture.state.requests[0]
     try t.expect(searchRequest.url?.path == "/mega/search" && searchRequest.value(forHTTPHeaderField: "X-API-KEY") == "ft-test-fixture" && searchRequest.value(forHTTPHeaderField: "Authorization") == nil, "多引擎 API 使用专用 Key Header")
+    _ = try await searchClient.search("C++ & Swift")
+    try t.expect(ProviderFixture.state.requests.last?.url?.absoluteString.contains("text=C%2B%2B%20%26%20Swift") == true, "保留查询中的加号、空格和分隔符")
     ProviderFixture.state.set(body: try JSONValue.object(["data": ["title": "Primary source", "content": .string(String(repeating: "Verified original source content. ", count: 8)), "url": "https://one.example/final"]]).data())
     let extracted = try await searchClient.extract("https://one.example/article")
     try t.expect(extracted["url"] == "https://one.example/final" && extracted["text"].string.count > 40, "Extract 正文返回可作来源读取的内容")
@@ -86,12 +96,15 @@ struct FailedImageGenerator: ImageGenerating {
         try JSONValue.object(["content": .string("Access denied. " + String(repeating: "blocked ", count: 10))]).data()
     ] {
         ProviderFixture.state.set(body: body)
-        do { _ = try FathomSearchClient.extractedPage(try JSONValue(data: body), requested: "https://one.example/a"); throw FAError("Extract 应拒绝服务错误和验证页") }
+        do { _ = try await searchClient.extract("https://one.example/a"); throw CancellationError() }
         catch is FAError { t.count += 1 }
     }
     ProviderFixture.state.set(status: 401, body: Data("private API response".utf8))
     do { _ = try await FathomSearchClient(settings: searchSettings, key: "ft-test-fixture", configuration: config).search("query"); throw FAError("Fathom 应识别认证失败") }
     catch let error as SearchAPIError { try t.expect(error.status == 401 && !safeError(error).contains("private"), "Fathom 错误不泄露上游响应内容") }
+    ProviderFixture.state.set(status: 504, body: Data("upstream timeout".utf8))
+    do { _ = try await searchClient.testSearch(); throw FAError("Fathom 应识别服务端超时") }
+    catch let error as SearchAPIError { try t.expect(error.status == 504 && !error.blocksFurtherRequests, "Fathom 504 可以稍后手动重试") }
     for invalid in ["null", "{}", "{\"data\":[]}", "<html>login</html>", "{\"data\":[{\"id\":null}]}"] { try t.rejects("空或不兼容列表明确失败") { _ = try ModelDiscovery.decode(Data(invalid.utf8)) } }
     try t.expect(ModelDiscovery.decode(Data("[\"z\",\"a\"]".utf8)) == ["a", "z"], "兼容字符串数组目录")
     for code in [401, 403, 404, 405, 429, 500, 302] {

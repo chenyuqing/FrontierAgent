@@ -359,10 +359,10 @@ enum KeyVault {
             throw error
         }
     }
-    public func testSearchSettings(_ settings: SearchSettings, key: String) async throws {
+    public func testSearchSettings(_ settings: SearchSettings, key: String) async throws -> Int {
         guard !isolated else { throw FAError("界面预览模式不发送网络请求") }
         let client = FathomSearchClient(settings: settings, key: key)
-        _ = try await client.search("FrontierAgent")
+        return try await client.testSearch()
     }
     public private(set) var importingFiles = false
     public func importFiles(_ urls: [URL]) {

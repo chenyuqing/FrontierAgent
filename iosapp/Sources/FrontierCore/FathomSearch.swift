@@ -5,6 +5,7 @@ public struct SearchSettings: Codable, Equatable, Sendable {
     public enum Engine: String, Codable, CaseIterable, Sendable {
         case automatic, google, bing, combined
         public var title: String { switch self { case .automatic: "服务默认"; case .google: "Google"; case .bing: "Bing"; case .combined: "Google + Bing" } }
+        var path: String { switch self { case .automatic: "search"; case .google: "google/search"; case .bing: "bing/search"; case .combined: "mega/search" } }
     }
     public var enabled = false
     public var endpoint = "https://fathomsearch.xyz"
@@ -23,7 +24,11 @@ public struct SearchSettings: Codable, Equatable, Sendable {
     }
     public func url(path: String, parameters: [URLQueryItem]) throws -> URL {
         var parts = URLComponents(url: try baseURL().appendingPathComponent(path), resolvingAgainstBaseURL: false)!
-        parts.queryItems = parameters; return parts.url!
+        parts.queryItems = parameters
+        // The server decodes form-style query values, where an unescaped '+' means a space.
+        parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        guard let url = parts.url else { throw FAError("Fathom 请求地址格式不正确") }
+        return url
     }
 }
 
@@ -34,11 +39,11 @@ public struct SearchAPIError: Error, LocalizedError, Sendable {
         switch status {
         case 400: reason = "搜索参数无效，请检查查询或引擎设置"
         case 401: reason = "搜索 API Key 无效，请在“联网搜索”中检查密钥"
-        case 403: reason = "搜索 API Key 已撤销或没有权限"
+        case 403: reason = "请求被服务拒绝，请检查 Key 权限或联系 Fathom 排查访问限制"
         case 429: reason = "搜索接口限流、配额或余额不足，请检查 Fathom 控制台后重试"
         case 502: reason = "上游搜索引擎或页面解析失败，可换引擎或来源"
         case 503: reason = "搜索服务暂不可用"
-        case 504: reason = "搜索或正文提取超时"
+        case 504: reason = "服务端等待搜索或正文提取超时，可换搜索引擎或稍后重试"
         case 300..<400: reason = "搜索接口要求跳转，请填写最终 HTTPS 根地址"
         default: reason = "搜索服务请求失败，请检查接口地址或稍后重试"
         }
@@ -76,19 +81,28 @@ public struct SearchAPIError: Error, LocalizedError, Sendable {
         }
     }
     public func search(_ query: String) async throws -> JSONValue {
-        guard !query.trimmed.isEmpty, query.count <= 500 else { throw FAError("搜索词需为 1–500 字符") }
-        var parameters = [URLQueryItem(name: "text", value: query), URLQueryItem(name: "format", value: "json"), URLQueryItem(name: "limit", value: "8")]
-        if settings.engine != .automatic { parameters.append(URLQueryItem(name: "engines", value: settings.engine == .combined ? "google,bing" : settings.engine.rawValue)) }
-        if settings.engine == .combined { parameters += [URLQueryItem(name: "merge", value: "true"), URLQueryItem(name: "dedupe", value: "true")] }
-        return try Self.searchResult(await get(path: settings.engine == .combined ? "mega/search" : "search", parameters: parameters), query: query)
+        try await search(query, minimal: false)
+    }
+    public func testSearch() async throws -> Int {
+        try await search("golang", minimal: true)["results"].array.count
+    }
+    private func search(_ query: String, minimal: Bool) async throws -> JSONValue {
+        let query = query.trimmed
+        guard !query.isEmpty, query.count <= 500 else { throw FAError("搜索词需为 1–500 字符") }
+        var parameters = [URLQueryItem(name: "text", value: query)]
+        if !minimal { parameters += [URLQueryItem(name: "format", value: "json"), URLQueryItem(name: "limit", value: "8")] }
+        if settings.engine == .combined { parameters.append(URLQueryItem(name: "engines", value: "bing,google")) }
+        return try Self.searchResult(await get(path: settings.engine.path, parameters: parameters), query: query)
     }
     public func extract(_ url: String) async throws -> JSONValue {
         let target = try Endpoint.web(url).absoluteString
         return try Self.extractedPage(await get(path: "extract", parameters: [URLQueryItem(name: "url", value: target), URLQueryItem(name: "format", value: "json"), URLQueryItem(name: "cache", value: "use")]), requested: target)
     }
     public static func searchResult(_ json: JSONValue, query: String) throws -> JSONValue {
-        let items = json["results"].array.isEmpty ? json["data"]["results"].array : json["results"].array
-        guard !items.isEmpty else { throw FAError("Fathom 搜索返回格式不兼容：缺少 results 列表") }
+        let items: [JSONValue]
+        if case .array(let rows) = json["results"] { items = rows }
+        else if case .array(let rows) = json["data"]["results"] { items = rows }
+        else { throw FAError("Fathom 搜索返回格式不兼容：缺少 results 列表") }
         var seen = Set<String>(); var results: [JSONValue] = []
         for item in items {
             guard let url = try? Endpoint.web(item["url"].string), seen.insert(Endpoint.canonical(url.absoluteString)).inserted else { continue }
