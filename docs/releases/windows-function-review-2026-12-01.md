@@ -1,7 +1,8 @@
 # Windows 功能复查 · 2026-12-01
 
 复查对象：`codex/windows-bundled-runtime`，已发布 Windows 0.2.0 之后的修复。
-公开 `windows-v0.2.0` 标签和附件保持原样；下述修复尚未发布新版安装包。
+公开 `windows-v0.2.0` 标签和附件保持原样；下述修复已纳入
+[Windows 0.2.1 预览版](windows-v0.2.1-preview.md)，于 2026-12-01 发布。
 
 ## 已修复的问题
 
@@ -31,6 +32,9 @@
 - 最终源码 `726c382ce42aa3dac1331d7c449eccc5880b5339` 的 Windows CI `46625947623`
   全部通过：36 项 Windows 核心检查、44 项 Python 桥接检查、WPF 交互、内置工具与模型推理，
   以及中文/空格安装路径下重复窗口交互、会话恢复和静默卸载。EXE/ZIP 保存在该 CI 的附件中。
+- 升版后的发布源码 `a44489182c2ca0e3375e6286735da4029233650a` 完整重跑 Windows CI
+  `46628387922` 全部通过。发布 `windows-v0.2.1`，校验应用版本、构建提交、11641 个运行时文件，
+  并核对五个 GitHub 附件的大小和 SHA-256，全部一致。
 
 交互测试首次运行缺少 `Application.Run` 通常安装的 DispatcherSynchronizationContext，导致异步
 按钮回调落到后台线程；已修正测试入口，并加入前台/后台异常文件，便于 CI 定位失败。
