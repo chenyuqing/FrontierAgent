@@ -19,7 +19,9 @@ struct ComposerControls: View {
             permissionMenu
             Spacer()
             modelMenu
+                .disabled(model.run.phase.isActive)
             modeMenu
+                .disabled(model.run.phase.isActive)
         }
         .font(.system(size: 11))
     }

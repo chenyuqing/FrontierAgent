@@ -115,6 +115,38 @@ public struct ResumableSession: Identifiable, Sendable, Equatable {
 
     // MARK: - Mutation
 
+    /// Restore the selected conversation, including messages older than the
+    /// model's compacted context. System instructions stay outside the UI.
+    public func restoreTranscript(_ transcript: Transcript) throws {
+        let data = try Data(contentsOf: runDirectory.appendingPathComponent("session.json"))
+        let state = try JSONDecoder().decode([String: JSONValue].self, from: data)
+        guard state["session_id"]?.stringValue == id else {
+            throw SessionError.malformedCheckpoint(path: runDirectory.path)
+        }
+        let display = state["display_history"]?.arrayValue ?? []
+        let history = display.isEmpty ? state["history"]?.arrayValue ?? [] : display
+        transcript.clear()
+        for message in history {
+            guard case .object(let fields) = message else { continue }
+            let role = fields["role"]?.stringValue ?? ""
+            let content = fields["content"]?.stringValue
+                ?? (fields["content"]?.arrayValue ?? []).compactMap { block -> String? in
+                    guard case .object(let value) = block else { return nil }
+                    return value["text"]?.stringValue
+                }.joined(separator: "\n")
+            switch role {
+            case "user": transcript.append(kind: .user, text: content)
+            case "assistant":
+                if !content.isEmpty { transcript.append(kind: .assistant, text: content) }
+            case "tool":
+                transcript.appendToolResult(name: fields["name"]?.stringValue ?? "tool",
+                    callID: fields["tool_call_id"]?.stringValue ?? "", result: content,
+                    isError: fields["is_error"]?.boolValue ?? false, milliseconds: 0)
+            default: break
+            }
+        }
+    }
+
     /// Writes a display name into the checkpoint.
     ///
     /// Edits only the `name` key and rewrites the rest verbatim, because the

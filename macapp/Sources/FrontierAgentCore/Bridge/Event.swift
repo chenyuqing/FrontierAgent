@@ -54,6 +54,7 @@ extension AgentEvent {
         case diff(text: String, added: Int, removed: Int)
 
         case approvalRequest(ApprovalRequest)
+        case approvalCancelled(id: String)
 
         case todos([TodoItem])
         case changes([ChangeRow])

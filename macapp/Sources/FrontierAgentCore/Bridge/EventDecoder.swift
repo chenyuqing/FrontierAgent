@@ -186,6 +186,9 @@ public struct EventDecoder: Sendable {
                 removed: raw.int("removed") ?? 0
             )
 
+        case "approval_cancel":
+            return .approvalCancelled(id: raw.string("id") ?? "")
+
         case "approval_request":
             return .approvalRequest(
                 AgentEvent.ApprovalRequest(

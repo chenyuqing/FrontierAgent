@@ -83,5 +83,19 @@ func runCommandTests(_ runner: TestRunner) {
             )
             t.expect(!text.contains("attachments"), "no empty attachments key")
         }
+
+        t.test("the wire limit includes UTF-8 bytes, JSON escaping and newline") { t in
+            let overhead = try AgentCommand.task(text: "").encodedLine().count
+            let exact = String(repeating: "a", count: AgentCommand.maximumEncodedBytes - overhead)
+            t.expectEqual(try AgentCommand.task(text: exact).encodedLine().count,
+                          AgentCommand.maximumEncodedBytes, "boundary frame is accepted")
+            for text in [exact + "a", String(repeating: "中", count: 6_000_000),
+                         String(repeating: "\n", count: 8_388_608)] {
+                do {
+                    _ = try AgentCommand.task(text: text).encodedLine()
+                    t.expect(false, "oversized frame must be rejected before pipe write")
+                } catch { t.expect(error.localizedDescription.contains("16 MiB"), "size error is actionable") }
+            }
+        }
     }
 }

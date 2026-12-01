@@ -112,6 +112,8 @@ struct ApprovalSheet: View {
 
     private var actions: some View {
         HStack {
+            Button("Stop Task") { model.requestStop() }
+
             Button("Reject") {
                 model.respondToApproval(approved: false)
             }

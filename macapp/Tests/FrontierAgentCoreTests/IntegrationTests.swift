@@ -17,6 +17,9 @@ func runIntegrationTests(_ runner: TestRunner) {
         return
     }
     let repoRoot = URL(fileURLWithPath: repoPath, isDirectory: true)
+    // Handshake and pipe checks must work in a clean checkout without a user's
+    // .env. The opt-in live model test below keeps its real configuration.
+    let fixtureEnvironment = ["OPENAI_API_KEY": "fixture-key", "OPENAI_BASE_URL": "http://127.0.0.1:9/v1", "OPENAI_MODEL": "fixture", "OPENAI_PROTOCOL": "chat_completions"]
 
     runner.suite("Integration") { t in
         t.test("the runtime announces itself with usable paths") { t in
@@ -25,7 +28,7 @@ func runIntegrationTests(_ runner: TestRunner) {
             defer { try? FileManager.default.removeItem(at: workspace) }
 
             let process = AgentProcess(
-                configuration: .init(location: location, workingDirectory: workspace)
+                configuration: .init(location: location, workingDirectory: workspace, environmentOverlay: fixtureEnvironment)
             )
             try process.start()
             defer { process.terminateSynchronously(gracePeriod: 2) }
@@ -61,7 +64,7 @@ func runIntegrationTests(_ runner: TestRunner) {
             defer { try? FileManager.default.removeItem(at: workspace) }
 
             let process = AgentProcess(
-                configuration: .init(location: location, workingDirectory: workspace)
+                configuration: .init(location: location, workingDirectory: workspace, environmentOverlay: fixtureEnvironment)
             )
             try process.start()
             defer { process.terminateSynchronously(gracePeriod: 2) }
@@ -82,7 +85,7 @@ func runIntegrationTests(_ runner: TestRunner) {
             defer { try? FileManager.default.removeItem(at: workspace) }
 
             let process = AgentProcess(
-                configuration: .init(location: location, workingDirectory: workspace)
+                configuration: .init(location: location, workingDirectory: workspace, environmentOverlay: fixtureEnvironment)
             )
             try process.start()
             _ = waitForHello(process, timeout: 45)

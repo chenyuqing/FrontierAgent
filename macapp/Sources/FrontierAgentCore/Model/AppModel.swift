@@ -194,6 +194,7 @@ public final class AppModel {
     /// explicit `--model` outranks the resumed session's own model. History is
     /// preserved, so "retry this with a stronger model" works.
     public func selectModel(_ modelID: UUID) {
+        guard !run.phase.isActive else { return }
         guard modelID != selectedModelID else { return }
         // Validate the *target*, not the current selection. Checking the latter
         // made the first switch away from the repository default a no-op: that
@@ -223,6 +224,7 @@ public final class AppModel {
     /// switching a ReAct conversation into Agent Team mid-thread would hand a
     /// coordinator a history it never produced.
     public func selectMode(_ newMode: String) {
+        guard !run.phase.isActive else { return }
         guard newMode != mode, Self.availableModes.contains(newMode) else { return }
         mode = newMode
         defaults.set(newMode, forKey: "runtime.mode")
@@ -317,6 +319,7 @@ public final class AppModel {
     /// prevent.
     @discardableResult
     public func setWorkingDirectory(_ url: URL) -> Bool {
+        guard !run.phase.isActive else { return false }
         if let location, url.standardizedFileURL == location.repositoryRoot.standardizedFileURL {
             locationError = """
                 That is the FrontierAgent checkout itself. Choose a project folder \
@@ -326,6 +329,7 @@ public final class AppModel {
             return false
         }
         locationError = nil
+        if workingDirectory != url { stopSession(); transcript.clear(); todos = []; changes = []; attachments = [] }
         workingDirectory = url
         defaults.set(url.path, forKey: "runtime.workingDirectory")
         return true
@@ -339,8 +343,17 @@ public final class AppModel {
     /// process-global, so two concurrent sessions in one process would interleave
     /// their task boards.
     public func startSession(resuming sessionID: String? = nil) {
+        guard !run.phase.isActive else { return }
         guard let location, let workingDirectory else { return }
+        let sameSession = sessionID != nil && sessionID == hello?.sessionID
         stopSession()
+        if !sameSession {
+            transcript.clear(); todos = []; changes = []; attachments = []
+            if let sessionID, let saved = resumableSessions().first(where: { $0.id == sessionID }) {
+                do { try saved.restoreTranscript(transcript) }
+                catch { transcript.append(kind: .error, text: "Could not load saved messages: \(error.localizedDescription)") }
+            }
+        }
 
         let selection = resolvedSelection()
         var environment = selection.map { provider, model in
@@ -366,7 +379,7 @@ public final class AppModel {
         // no closure retaining the model.
         eventTask = Task { [weak self] in
             for await message in process.messages {
-                guard let self else { return }
+                guard !Task.isCancelled, let self, self.process === process else { return }
                 self.handle(message)
             }
         }
@@ -391,6 +404,7 @@ public final class AppModel {
     /// window matches the fresh conversation rather than showing the previous one
     /// above a new session's output.
     public func startFreshSession() {
+        guard !run.phase.isActive else { return }
         transcript.clear()
         todos = []
         changes = []
@@ -414,6 +428,7 @@ public final class AppModel {
         eventTask?.cancel()
         eventTask = nil
         hello = nil
+        pendingApproval = nil
         run.reset()
     }
 
@@ -444,18 +459,25 @@ public final class AppModel {
     public func submitComposer() {
         let text = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        composerText = ""
 
-        if process == nil { startSession() }
+        let active = run.phase.isActive
+        let command: AgentCommand = active ? .steer(text: text) : .task(text: text)
+        do { _ = try command.encodedLine() }
+        catch {
+            transcript.append(kind: .error, text: error.localizedDescription)
+            return
+        }
+
+        if process == nil { startSession(resuming: hello?.sessionID) }
         guard let process else { return }
 
-        transcript.append(kind: .user, text: text)
-        if run.phase.isActive {
-            process.send(.steer(text: text))
-        } else {
-            run.begin()
-            process.send(.task(text: text))
+        guard process.send(command) else {
+            transcript.append(kind: .error, text: "Could not send the message. Your draft has been kept; restart the session and try again.")
+            return
         }
+        composerText = ""
+        transcript.append(kind: .user, text: text)
+        if !active { run.begin() }
     }
 
     /// Requests a cooperative stop.
@@ -466,6 +488,7 @@ public final class AppModel {
     public func requestStop() {
         guard let process, run.phase.isActive else { return }
         run.setPhase(.stopping)
+        pendingApproval = nil
         process.send(.stop)
     }
 
@@ -563,6 +586,10 @@ public final class AppModel {
         switch event.payload {
         case .hello(let hello):
             self.hello = hello
+            if Self.availableModes.contains(hello.mode) {
+                mode = hello.mode
+                defaults.set(mode, forKey: "runtime.mode")
+            }
             // Trust the child over the stored preference. They diverge when an
             // older runtime does not understand the flag, and the chip must not
             // claim a mode that is not in force.
@@ -631,6 +658,12 @@ public final class AppModel {
             pendingApproval = request
             run.setPhase(.awaitingApproval(name: request.name))
 
+        case .approvalCancelled(let id):
+            if pendingApproval?.id == id {
+                pendingApproval = nil
+                if case .awaitingApproval = run.phase { run.setPhase(.thinking) }
+            }
+
         case .todos(let items):
             todos = items
 
@@ -649,10 +682,14 @@ public final class AppModel {
         case .taskBegin:
             if !run.phase.isActive { run.begin() }
 
-        case .taskEnd:
+        case .taskEnd(let stopped, let cancelled):
             transcript.endStreaming()
+            pendingApproval = nil
+            if stopped || cancelled { run.finish(stoppedBy: "paused") }
+            else if run.phase.isActive { run.finish(stoppedBy: "completed") }
 
         case .stopping:
+            pendingApproval = nil
             run.setPhase(.stopping)
 
         case .final(let completion):
@@ -674,6 +711,7 @@ public final class AppModel {
 
         case .error(let message):
             transcript.append(kind: .error, text: message)
+            if message.hasPrefix("task failed:") { run.fail(message) }
 
         case .llmFailure(let message, let configurationError):
             let prefix = configurationError

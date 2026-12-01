@@ -68,13 +68,14 @@ struct SessionSidebar: View {
             }
             Button("Choose Folder…", action: chooseWorkingDirectory)
                 .buttonStyle(.link)
+                .disabled(model.run.phase.isActive)
 
             Button("New Session") {
                 model.startFreshSession()
                 reload()
             }
             .buttonStyle(.link)
-            .disabled(model.workingDirectory == nil)
+            .disabled(model.workingDirectory == nil || model.run.phase.isActive)
         }
     }
 
@@ -117,6 +118,7 @@ struct SessionSidebar: View {
             }
         }
         .buttonStyle(.plain)
+        .disabled(model.run.phase.isActive)
         .help(isCurrent ? "This is the current session" : "Resume this session")
         .contextMenu {
             Button("Resume") { model.startSession(resuming: session.id) }

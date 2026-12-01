@@ -4,6 +4,22 @@ import Foundation
 /// Session rename, delete, and discovery.
 func runSessionTests(_ runner: TestRunner) {
     runner.suite("ResumableSession") { t in
+        t.test("restoring a session replaces unrelated messages and prefers full display history") { t in
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent("fa-replay-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: root) }
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            let state: [String: Any] = ["session_id": "saved", "mode": "agent_team",
+                "history": [["role": "user", "content": "compacted context"]],
+                "display_history": [["role": "system", "content": "private instructions"],
+                    ["role": "user", "content": "original question"],
+                    ["role": "assistant", "content": "saved answer"],
+                    ["role": "tool", "content": "tool evidence", "name": "read_file", "tool_call_id": "c1"]]]
+            try JSONSerialization.data(withJSONObject: state).write(to: root.appendingPathComponent("session.json"))
+            let session = try t.require(ResumableSession.read(from: root), "saved session")
+            let transcript = Transcript(); transcript.append(kind: .user, text: "unrelated thread")
+            try session.restoreTranscript(transcript)
+            t.expectEqual(transcript.entries.map(\.text), ["original question", "saved answer", "tool evidence"], "selected conversation only")
+        }
         // A minimal fixture to test the operations against.
         func makeSessionFixture(in directory: URL, name: String = "Test session") throws -> ResumableSession {
             let checkpoint = [

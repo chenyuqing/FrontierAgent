@@ -2,6 +2,8 @@ import Foundation
 
 /// A command sent to the runtime on its stdin, one JSON object per line.
 public enum AgentCommand: Sendable {
+    /// Match the shared control channel and Windows client, including newline.
+    public static let maximumEncodedBytes = 16 * 1024 * 1024
     /// Start a task, optionally attaching files first.
     case task(text: String, attachments: [String] = [])
     /// Answer a pending approval request. `id` must match the request.
@@ -71,10 +73,22 @@ public enum AgentCommand: Sendable {
         guard let data = object.data(using: .utf8) else {
             throw EncodingFailure.notUTF8
         }
+        guard data.count <= Self.maximumEncodedBytes else {
+            throw EncodingFailure.tooLarge
+        }
         return data
     }
 
-    enum EncodingFailure: Error { case notUTF8 }
+    enum EncodingFailure: LocalizedError {
+        case notUTF8, tooLarge
+
+        var errorDescription: String? {
+            switch self {
+            case .notUTF8: return "The message could not be encoded as UTF-8."
+            case .tooLarge: return "The encoded message exceeds 16 MiB. Shorten it or attach a file; your draft has been kept."
+            }
+        }
+    }
 
     private static func encode(_ value: JSONValue) throws -> String {
         switch value {
