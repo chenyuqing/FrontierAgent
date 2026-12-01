@@ -67,11 +67,12 @@ class ControlChannel:
         reader = asyncio.StreamReader()
         if os.name == "nt":
             # Windows anonymous stdin pipes cannot be registered with IOCP.
-            # A daemon pump uses the SAME buffer as the bootstrap, preserving
-            # commands piped immediately after its configuration line.
+            # Bootstrap and pump both use raw fd reads: no prefetched commands
+            # are lost, and no BufferedReader lock survives interpreter shutdown
+            # while the GUI still holds the input pipe open.
             def pump() -> None:
                 try:
-                    while data := sys.stdin.buffer.read1(65536):
+                    while data := os.read(0, 65536):
                         loop.call_soon_threadsafe(reader.feed_data, data)
                     loop.call_soon_threadsafe(reader.feed_eof)
                 except (OSError, RuntimeError):

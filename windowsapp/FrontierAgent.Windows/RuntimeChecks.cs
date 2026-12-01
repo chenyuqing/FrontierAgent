@@ -21,6 +21,8 @@ internal static class RuntimeChecks
                 var pong = new TaskCompletionSource<bool>();
                 var exit = new TaskCompletionSource<int>();
                 var events = new List<JsonElement>();
+                var diagnostic = new System.Collections.Concurrent.ConcurrentQueue<string>();
+                bridge.Diagnostic += diagnostic.Enqueue;
                 bridge.Event += e =>
                 {
                     lock (events) events.Add(e);
@@ -35,7 +37,8 @@ internal static class RuntimeChecks
                 if (!await hello.Task.WaitAsync(TimeSpan.FromSeconds(40)) || !await pong.Task.WaitAsync(TimeSpan.FromSeconds(10)))
                     throw new Exception("Bundled bridge did not answer hello/ping.");
                 await bridge.SendAsync(new { t = "shutdown" });
-                if (await exit.Task.WaitAsync(TimeSpan.FromSeconds(15)) != 0) throw new Exception("Bridge exited with error.");
+                var exitCode = await exit.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                if (exitCode != 0) throw new Exception($"Bridge exited with error {exitCode}: {string.Join('\n', diagnostic)}");
                 lock (events)
                 {
                     var text = JsonSerializer.Serialize(events);

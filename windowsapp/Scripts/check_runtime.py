@@ -59,6 +59,15 @@ async def main() -> None:
             result = sandbox.commands.run("python3 - " + shlex.quote(target.as_posix()) + " 20000",
                                           input=reader_src(), timeout=45)
             assert result.exit_code == 0 and sentinel in result.stdout, result
+        from plugins.tools.create_file import create_file
+        from plugins.tools.read_file import read_file
+        receipt = await create_file.ainvoke({
+            "path": "/outputs/tool-report.docx",
+            "ops": [{"create": {"blocks": [{"type": "paragraph", "text": "FILE_TOOL_OK"}]}}],
+        })
+        assert (Path(os.environ["FRONTIER_AGENT_OUTPUTS_DIR"]) / "tool-report.docx").is_file(), receipt
+        text = await read_file.ainvoke({"path": "/outputs/tool-report.docx"})
+        assert "FILE_TOOL_OK" in text, text
         # Capture is bounded before buffering; a tail marker must survive.
         from frontier_agent.infra.config import get_config
         get_config().sandbox_output_cap_kb = 8
