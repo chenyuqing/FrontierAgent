@@ -81,10 +81,10 @@ def _canonical_output_path(path: str) -> str:
     root = _runtime_outputs_root()
     if root == "/outputs":
         return normalised
-    if normalised == root:
+    if os.path.normcase(normalised) == os.path.normcase(root):
         return "/outputs"
     prefix = root + os.sep
-    if normalised.startswith(prefix):
+    if os.path.normcase(normalised).startswith(os.path.normcase(prefix)):
         relative = normalised[len(prefix):]
         return posixpath.normpath(f"/outputs/{relative.replace(os.sep, '/')}")
     return normalised
@@ -102,6 +102,13 @@ def _runtime_output_path(path: str) -> str:
 def _canonicalise_output_references(text: str) -> str:
     """Canonicalise native-root mentions before applying shell policy regexes."""
     root = _runtime_outputs_root()
+    if os.name == "nt":
+        # Bash and Python accept drive paths with forward slashes; normalize
+        # just the known output-root spellings, leaving command escapes intact.
+        pattern = re.compile(re.escape(root.replace("\\", "/")) + r"(?=$|[/\s'\";|&<>=:(),])", re.I)
+        text = pattern.sub("/outputs", text)
+        pattern = re.compile(re.escape(root) + r"(?=$|[\\/\s'\";|&<>=:(),])", re.I)
+        return pattern.sub("/outputs", text)
     if root == "/outputs" or root not in text:
         return text
     # Component-aware suffix boundary: do not rewrite a sibling such as

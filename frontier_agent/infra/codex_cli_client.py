@@ -30,6 +30,7 @@ _ADMISSION = threading.Lock()
 _DISABLED_FEATURES = (
     "shell_tool", "unified_exec", "apps", "plugins", "hooks", "multi_agent",
     "browser_use", "computer_use", "view_image", "image_generation", "goals",
+    "code_mode", "code_mode_only", "sleep_tool",
 )
 _INSTRUCTIONS = """You are the model for FrontierAgent (FA). The stdin JSON contains
 FA's ordered conversation and its available function schemas. Continue that
@@ -152,6 +153,8 @@ class CodexCLIClient:
             "features.skip_host_skill_discovery=true", 'web_search="disabled"',
             "project_doc_max_bytes=0", f"model_instructions_file={json.dumps(str(instructions))}",
             'developer_instructions=""', "notify=[]",
+            "tools.experimental_request_user_input.enabled=false",
+            "tools.update_plan.enabled=false",
         ]
         if self.effort:
             overrides.append(f"model_reasoning_effort={json.dumps(self.effort)}")

@@ -155,7 +155,7 @@ async def check_codex(app: Path, folder: Path) -> None:
             [{"role": "user", "content": "Return the test result."}], timeout=60,
         )
         assert response.content == "WINDOWS_CODEX_OK" and seen
-        assert all(not payload.get("tools") for payload in seen), "Codex must not execute FA tools"
+        assert all(not payload.get("tools") for payload in seen), str([payload.get("tools") for payload in seen])
         print("PASS: official bundled Windows Codex executed a Responses request via FA")
     finally:
         server.shutdown()

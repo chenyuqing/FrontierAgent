@@ -103,6 +103,7 @@ async def test_official_client_is_isolated_and_secrets_stay_off_argv(fake_codex)
     assert "duration_ms" not in record["prompt"]["conversation"][0]
     assert argv[argv.index("--sandbox") + 1] == "read-only"
     assert argv[argv.index("-a") + 1] == "never"
+    assert "tools.experimental_request_user_input.enabled=false" in argv
     for flag in ("--no-daemon", "--ephemeral", "features.shell_tool=false",
                  "features.hooks=false", "features.apps=false", "features.plugins=false",
                  "features.multi_agent=false", "mcp_servers.test_server.enabled=false",

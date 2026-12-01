@@ -267,8 +267,8 @@ def _resolve_prefix(prefix: str) -> str:
 
 def _path_within(path: str, prefix: str) -> bool:
     """Check whether a resolved path is inside a prefix."""
-    norm_path = os.path.normpath(path)
-    norm_prefix = os.path.normpath(prefix)
+    norm_path = os.path.normcase(os.path.normpath(path))
+    norm_prefix = os.path.normcase(os.path.normpath(prefix))
     return norm_path == norm_prefix or norm_path.startswith(norm_prefix + os.sep)
 
 
