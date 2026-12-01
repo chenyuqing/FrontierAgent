@@ -28,7 +28,8 @@ internal sealed class MainWindow : Window
     private readonly TextBlock status = Label("准备开始研究");
     private readonly Button send, retry, stop;
     private readonly DispatcherTimer timer;
-    private bool dirty, changing, closing, updatingMode, navigating;
+    private bool dirty, changing, closing, updatingMode, navigating, sending, stopRequested;
+    private readonly Dictionary<string, ApprovalWindow> approvals = [];
     private readonly Dictionary<Entry, (string Text, FrameworkElement View)> entryViews = [];
     private TaskCompletionSource<bool>? ready;
     private string lastDiagnostic = "";
@@ -61,7 +62,7 @@ internal sealed class MainWindow : Window
         var actions = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) }; bottom.Children.Add(actions);
         send = Button("开始研究", async () => await SendAsync(false)); actions.Children.Add(send);
         retry = Button("重试上一条", async () => await SendAsync(true)); actions.Children.Add(retry);
-        stop = Button("停止", async () => { if (bridge is not null) { await bridge.SendAsync(new { t = "stop" }); status.Text = "正在停止，请等待本轮工具完成…"; } }); actions.Children.Add(stop);
+        stop = Button("停止", async () => await StopAsync()); actions.Children.Add(stop);
         actions.Children.Add(Button("导出 Markdown", () => Export())); actions.Children.Add(Button("打开 output", () => Reveal()));
         scroll.Content = messages; main.Children.Add(scroll);
         draft.PreviewKeyDown += async (_, e) => { if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control) { e.Handled = true; await SendAsync(false); } };
@@ -82,7 +83,7 @@ internal sealed class MainWindow : Window
     }
     private async Task NewAsync()
     {
-        if (navigating || closing) return;
+        if (navigating || closing || sending) return;
         if (current.Running) { MessageBox.Show(this, "请先停止当前研究。", "FA"); return; }
         navigating = true; Render();
         try { await DisconnectAsync(); current = new(); draft.Text = ""; }
@@ -90,7 +91,7 @@ internal sealed class MainWindow : Window
     }
     private async Task SelectAsync(Conversation c)
     {
-        if (navigating || closing) { RefreshHistory(); return; }
+        if (navigating || closing || sending) { RefreshHistory(); return; }
         if (current.Running) { RefreshHistory(); MessageBox.Show(this, "请先停止当前研究。", "FA"); return; }
         navigating = true; Render();
         try { await DisconnectAsync(); current = c; }
@@ -98,7 +99,8 @@ internal sealed class MainWindow : Window
     }
     private async Task DisconnectAsync()
     {
-        var old = bridge; bridge = null; if (old is not null) await old.DisposeAsync(); browser.Dispose();
+        var old = bridge; bridge = null; CloseApprovals(); browser.Dispose();
+        if (old is not null) await old.DisposeAsync();
     }
     private async Task ConnectAsync()
     {
@@ -107,10 +109,11 @@ internal sealed class MainWindow : Window
         await DisconnectAsync(); signature = desired;
         var client = new BridgeProcess(); bridge = client; browser.Executable = settings.BrowserExecutable; ready = new(); lastDiagnostic = "";
         client.Event += e => Dispatcher.BeginInvoke(() => Handle(client, e));
-        client.Diagnostic += _ => lastDiagnostic = "研究引擎启动失败。请在设置中检查环境、模型协议和 Codex 登录。";
+        client.Diagnostic += _ => Dispatcher.BeginInvoke(() => { if (bridge == client) lastDiagnostic = "研究引擎启动失败。请在设置中检查环境、模型协议和 Codex 登录。"; });
         client.Exited += code => Dispatcher.BeginInvoke(() =>
         {
             if (bridge != client) return;
+            CloseApprovals();
             ready?.TrySetResult(false);
             if (current.Running) { current.Failed = true; current.Running = false; current.Entries.Add(new() { Role = "error", Text = lastDiagnostic.Length > 0 ? lastDiagnostic : $"研究进程已退出（{code}）。可以切换模型后重试。" }); dirty = true; }
         });
@@ -119,8 +122,9 @@ internal sealed class MainWindow : Window
     }
     private async Task SendAsync(bool isRetry)
     {
-        if (current.Running || navigating || closing) return;
+        if (current.Running || navigating || closing || sending) return;
         var text = isRetry ? current.LastRequest : draft.Text.Trim(); if (text.Length == 0) return;
+        sending = true; stopRequested = false;
         try
         {
             _ = settings.EnvironmentOverlay();
@@ -128,7 +132,15 @@ internal sealed class MainWindow : Window
             if (!sessions.Contains(current)) { sessions.Insert(0, current); RefreshHistory(); }
             if (!isRetry) { current.Begin(text); draft.Clear(); } else { current.Failed = false; current.Running = true; current.Progress = "使用当前模型重试…"; }
             Render(); await ConnectAsync();
-            await bridge!.SendAsync(new { t = "task", text }); Store.Save(current);
+            if (stopRequested)
+            {
+                current.Running = false; current.Progress = "已停止，可继续研究";
+                Store.Save(current); return;
+            }
+            await bridge!.SendAsync(new { t = "task", text });
+            // A click during the pipe write must land after the task command.
+            if (stopRequested) await bridge.SendAsync(new { t = "stop" });
+            Store.Save(current);
         }
         catch (Exception e)
         {
@@ -136,6 +148,26 @@ internal sealed class MainWindow : Window
             current.Running = false; current.Failed = true;
             current.Entries.Add(new() { Role = "error", Text = e.Message }); current.Progress = "任务未完成，可切换模型重试";
             Render();
+        }
+        finally { sending = false; Render(); }
+    }
+    private async Task StopAsync()
+    {
+        if (!current.Running) return;
+        stopRequested = true; CloseApprovals();
+        current.Progress = "正在停止，请等待本轮工具完成…"; dirty = true;
+        // SendAsync owns ordering until startup and the task write finish.
+        if (sending) return;
+        var client = bridge;
+        if (client is null) return;
+        try { await client.SendAsync(new { t = "stop" }); }
+        catch (IOException) { /* The exit callback reports a disconnected engine. */ }
+    }
+    private void CloseApprovals(string? id = null)
+    {
+        foreach (var key in approvals.Keys.Where(key => id is null || key == id).ToArray())
+        {
+            var prompt = approvals[key]; approvals.Remove(key); prompt.Invalidate();
         }
     }
     private async void Handle(BridgeProcess source, JsonElement e)
@@ -163,18 +195,32 @@ internal sealed class MainWindow : Window
             return;
         }
         if (type == "browser_cancel") { browser.Cancel(e.Text("id")); return; }
+        if (type == "approval_cancel") { CloseApprovals(e.Text("id")); return; }
         if (type == "approval_request")
         {
-            var w = new Window { Owner = this, Title = "FA · 工具执行确认", Width = 660, Height = 540, WindowStartupLocation = WindowStartupLocation.CenterOwner };
-            var panel = new StackPanel { Margin = new Thickness(20) }; w.Content = new ScrollViewer { Content = panel };
-            panel.Children.Add(Label(e.Text("name"), 22)); panel.Children.Add(new TextBox { Text = e.Text("target") + "\n\n" + e.Text("reason") + "\n\n" + e.Text("preview"), IsReadOnly = true, TextWrapping = TextWrapping.Wrap, AcceptsReturn = true, MaxHeight = 300, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
-            var confirm = Field(panel, e.Text("dangerous").Length > 0 ? "此操作有风险，输入 yes 后才能允许" : "可选反馈", "");
-            panel.Children.Add(Button("允许本次", () => { if (e.Text("dangerous").Length == 0 || confirm.Text == "yes") w.DialogResult = true; }));
-            panel.Children.Add(Button("拒绝", () => w.DialogResult = false));
-            bool approved = w.ShowDialog() == true;
-            if (source == bridge && source.Alive) await source.SendAsync(new { t = "approval_response", id = e.Text("id"), approved, feedback = approved ? "" : confirm.Text });
+            var id = e.Text("id");
+            if (stopRequested)
+            {
+                // A tool may request approval after the stop command was read
+                // but before the engine reaches its next turn boundary.
+                try { await source.SendAsync(new { t = "approval_response", id, approved = false, feedback = "[stopped]" }); }
+                catch (IOException) { }
+                return;
+            }
+            if (approvals.ContainsKey(id)) return;
+            var prompt = new ApprovalWindow(e) { Owner = this };
+            approvals.Add(id, prompt); prompt.Show();
+            var answer = await prompt.Completion;
+            var stillPending = approvals.TryGetValue(id, out var pending) && pending == prompt;
+            if (stillPending) approvals.Remove(id);
+            if (stillPending && answer is not null && source == bridge && source.Alive && !stopRequested)
+            {
+                try { await source.SendAsync(new { t = "approval_response", id, approved = answer.Approved, feedback = answer.Feedback }); }
+                catch (IOException) { }
+            }
             return;
         }
+        if (type is "task_end" or "stopping" or "exit") CloseApprovals();
         current.Apply(e); if (type == "hello") ready?.TrySetResult(true); if (type == "error" && ready?.Task.IsCompleted == false) { lastDiagnostic = e.Text("msg"); ready.TrySetResult(false); }
         dirty = true; if (type is "task_end" or "final" or "error") { Store.Save(current); RefreshHistory(); }
     }
@@ -202,12 +248,12 @@ internal sealed class MainWindow : Window
         }
         foreach (var stale in entryViews.Keys.Where(e => !current.Entries.Contains(e)).ToArray()) entryViews.Remove(stale);
         status.Text = current.Progress; retry.Visibility = current.Failed && current.LastRequest.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        send.IsEnabled = !current.Running && !navigating; retry.IsEnabled = send.IsEnabled; stop.IsEnabled = current.Running;
-        history.IsEnabled = !navigating;
+        send.IsEnabled = !current.Running && !navigating && !sending; retry.IsEnabled = send.IsEnabled; stop.IsEnabled = current.Running && !stopRequested;
+        history.IsEnabled = !navigating && !sending;
         updatingMode = true;
         mode.SelectedIndex = current.ResearchMode(settings.Mode) == "agent_team" ? 1 : 0;
         updatingMode = false;
-        mode.IsEnabled = !current.Running && !navigating && current.SessionId.Length == 0;
+        mode.IsEnabled = !current.Running && !navigating && !sending && current.SessionId.Length == 0;
         mode.ToolTip = current.SessionId.Length > 0 ? "当前会话保留原研究模式；切换模式请新建研究。" : "选择本次研究的模式";
         if (atEnd) scroll.ScrollToEnd();
     }
@@ -228,7 +274,7 @@ internal sealed class MainWindow : Window
     private async void OnClosing(object? sender, CancelEventArgs e)
     {
         if (closing) return;
-        if (navigating) { e.Cancel = true; return; }
+        if (navigating || sending) { e.Cancel = true; return; }
         if (current.Running)
         {
             e.Cancel = true; WindowState = WindowState.Minimized;

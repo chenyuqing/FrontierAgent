@@ -80,6 +80,7 @@ class JsonlApprover:
             if not future.done():
                 future.set_result(Decision(False, feedback=f"[{reason}]"))
             self._pending.pop(request_id, None)
+            self.w.emit("approval_cancel", {"id": request_id})
 
     # ── the gate ─────────────────────────────────────────────────────────
     async def confirm(
@@ -116,7 +117,8 @@ class JsonlApprover:
         try:
             return await future
         except asyncio.CancelledError:
-            self._pending.pop(request_id, None)
+            if self._pending.pop(request_id, None) is not None:
+                self.w.emit("approval_cancel", {"id": request_id})
             raise
 
 

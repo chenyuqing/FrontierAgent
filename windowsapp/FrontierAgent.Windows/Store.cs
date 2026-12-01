@@ -7,7 +7,7 @@ namespace FrontierAgent.Windows;
 
 internal static class Store
 {
-    public static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FrontierAgent");
+    internal static string Root { get; set; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FrontierAgent");
     public static string SettingsPath => Path.Combine(Root, "settings.protected");
     public static Settings LoadSettings()
     {

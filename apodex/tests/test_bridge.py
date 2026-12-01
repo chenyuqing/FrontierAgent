@@ -213,6 +213,25 @@ async def test_approver_cancel_all_fails_closed() -> None:
     decision = await task
     assert decision.approved is False
     assert "stopped" in decision.feedback
+    assert writer.first("approval_cancel")["id"] == writer.first("approval_request")["id"]
+    assert not approver.resolve(writer.first("approval_request")["id"], Decision(True))
+
+
+async def test_approval_timeout_dismisses_only_the_cancelled_prompt() -> None:
+    writer = RecordingWriter()
+    approver = JsonlApprover(writer)
+    first = asyncio.create_task(approver.confirm("bash", "first", "safe"))
+    second = asyncio.create_task(approver.confirm("bash", "second", "safe"))
+    await asyncio.sleep(0)
+    requests = [e for e in writer.events if e['t'] == 'approval_request']
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    assert writer.first('approval_cancel')['id'] == requests[0]['id']
+    assert approver.pending_count == 1
+    assert approver.resolve(requests[1]['id'], Decision(True))
+    assert (await second).approved
+    assert writer.types().count('approval_cancel') == 1
 
 
 async def test_approver_rejects_an_unknown_id() -> None:
@@ -443,7 +462,8 @@ async def test_approval_response_for_an_unknown_id_is_reported(tmp_path) -> None
     session = _session(tmp_path)
     bridge = BridgeRunner(session, writer, JsonlSink(writer), JsonlApprover(writer))
     await bridge._cmd_approval({"t": "approval_response", "id": "ghost", "approved": True})
-    assert "no pending approval" in writer.first("error")["msg"]
+    assert "ignored stale approval" in writer.first("note")["msg"]
+    assert "error" not in writer.types()
 
 
 async def test_parent_shutdown_cancels_task_waiting_for_approval(tmp_path) -> None:

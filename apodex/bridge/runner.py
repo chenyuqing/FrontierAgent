@@ -247,7 +247,9 @@ class BridgeRunner:
             remember=bool(command.get("remember", False)),
         )
         if not self.approver.resolve(request_id, decision):
-            self.w.emit("error", {"msg": f"no pending approval {request_id!r}"})
+            # A click can cross an approval timeout/stop notification in flight.
+            # Ignore it without turning an otherwise valid task into a failure.
+            self.w.emit("note", {"msg": f"ignored stale approval {request_id!r}"})
 
     async def _cmd_steer(self, command: dict[str, Any]) -> None:
         """Queue an instruction for the next safe turn boundary."""
