@@ -9,6 +9,26 @@
 
 ---
 
+## 2026-12-01
+
+### Windows 0.2.0：内置 FA、Python 与官方 Codex
+
+Windows 原生 WPF 直接启动应用内 Python 3.12.10 和已安装的 FA wheel，移除 WSL 启动依赖。
+构建使用固定 SHA-256 的 CPython、MinGit 2.52.0.windows.1 与完整 Codex 0.172.0 Windows 包；
+FA 依赖从 uv.lock 导出并逐个校验，保留包许可和运行时文件校验清单。运行时与用户配置分离，
+无需系统 Python、Node.js、Git 或 Codex。设置提供研究目录选择、内置环境检查、Codex 设备登录和登录状态。
+旧 WSL 会话保留阅读与导出；新任务使用本地目录。安装位置移动或升级不依赖构建机虚拟环境路径。
+
+原生适配包括无需开发者模式的会话目录、Windows 下载文件锁、Bash 兼容执行器、受限输出缓存、
+Windows Job Object 回收整棵子进程树，以及大小写/斜杠不同的本地路径规则。
+桥接使用原始 stdin 读取，避免匿名管道不能注册 IOCP，以及 GUI 保持管道打开时 Python
+退出争用 BufferedReader 锁。Codex 调用显式关闭内置问答/计划等工具，工具循环由 FA 执行。
+
+本地分组回归 69 + 101 + 208 项通过。Windows CI 清空开发工具 PATH，使用包内解释器测试
+中文/空格路径、Office 文件往返、真实文件工具、两种工作流的本地 HTTP fixture、官方 Codex
+Responses 请求、输入审批、超时回收和桌面桥接。模型 fixture 不消耗用户额度，不替代账号的线上验收。
+CI 还覆盖渲染、安装后启动及卸载；Windows 实体设备体验和可信发布者签名仍待后续验收。
+
 ## 2026-11-29
 
 ### iOS 0.2.6（12）发布

@@ -90,6 +90,8 @@ def main() -> None:
     notices.mkdir()
     for name in ("codex-LICENSE", "codex-NOTICE"):
         shutil.copy2(ROOT / "iosapp/Runtime/Notices" / name, notices / name)
+    for name in ("GPL-2.0.txt", "GPL-3.0.txt"):
+        shutil.copy2(ROOT / "iosapp/Runtime/Notices" / name, notices / name)
     shutil.copy2(WINDOWS / "Notices/RUNTIME.md", notices / "RUNTIME.md")
     # Keep Python wheel metadata/licenses and every upstream Codex resource.
     required = ["python/python.exe", "python/python3.exe", "git/usr/bin/bash.exe",

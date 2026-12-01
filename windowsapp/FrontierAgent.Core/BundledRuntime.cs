@@ -11,7 +11,7 @@ public static class BundledRuntime
     {
         var path = configured.Trim();
         if (path.Length == 0) path = Path.Combine(Root, "codex", "bin", "codex.exe");
-        if (!Path.IsPathFullyQualified(path) || !File.Exists(path) || Path.GetExtension(path) != ".exe")
+        if (!Path.IsPathFullyQualified(path) || !File.Exists(path) || !Path.GetExtension(path).Equals(".exe", StringComparison.OrdinalIgnoreCase))
             throw new IOException("Codex CLI 不存在，请重新安装完整安装包，或填写 codex.exe 的完整路径。");
         return path;
     }

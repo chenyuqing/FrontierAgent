@@ -21,7 +21,7 @@ macOS、Windows、Android 和 iOS 客户端、Codex CLI 接入及移动端研究
 | Android | **0.7.0**，原生 Java UI；模拟器验证 | Android 8.0 / API 26，64 位 ARM64 或 x86_64 | Chat Completions / Responses；设备内官方 Codex CLI 0.172.0 |
 | iOS / iPadOS | **0.3.1 (15)**，原生 SwiftUI；iPhone 真机覆盖安装 | iOS 17，ARM64 | Chat Completions、Responses；设备内 Codex CLI 0.130.0 |
 | macOS | **0.1.1 DMG**，原生 SwiftUI 客户端及 Python 桥接 | Apple Silicon，macOS 14+；另需本机 Python 3.12+ 环境 | 可配置模型；本机 Codex CLI |
-| Windows | **0.1.0 预览版**，原生 WPF；安装程序 / 便携 ZIP | Windows 10/11 x64、WSL2；另需 WSL 内 FA Python 环境 | 可配置模型；WSL 内 Codex CLI |
+| Windows | **0.2.0 源码 / CI 预览版**，原生 WPF；安装程序 / 便携 ZIP | Windows 10/11 x64；内置 FA、Python、Git/Bash，无需 WSL | 可配置模型；内置 Codex CLI 0.172.0 |
 | 桌面终端 | 上游 TUI + 本分支扩展 | Python 3.12+；macOS / Linux | 可配置模型；独立 `run-codex.sh` 入口 |
 
 Git 保存源码、构建脚本与验证摘要，Android APK、Mac DMG 和 Windows 安装程序通过 Releases 下载。
@@ -113,7 +113,7 @@ FRONTIER_AGENT_CODEX_MODEL=your-model-id ./run-codex.sh
 Codex 入口要求本机官方 CLI 已配置；应显式选择自己可用的模型。桌面资料检索优先使用 ego-browser，
 配置和限制见 [桌面文档](apodex/README.md)。其他上游安装方式见 [文档索引](docs/README.md)。
 Mac 和 Windows 设置提供 ego-browser 偏好、手动检测与路径设置。Windows 使用原生 WPF 界面，
-通过 WSL2 运行完整 FA 研究引擎；安装步骤见 [Windows 说明](windowsapp/README.md)，
+0.2.0 在 Windows 原生运行内置 FA 研究引擎；安装与 Codex 登录步骤见 [Windows 说明](windowsapp/README.md)，
 浏览器范围见 [桌面浏览器接入](docs/desktop-browser.md)。
 
 ## 项目结构
@@ -122,7 +122,7 @@ Mac 和 Windows 设置提供 ego-browser 偏好、手动检测与路径设置。
 androidapp/         原生安卓 App、研究引擎、CLI 适配、构建及测试
 iosapp/             原生 SwiftUI App、研究引擎、内嵌 CLI 运行时桥接
 macapp/             原生 macOS 客户端
-windowsapp/         原生 Windows 客户端、WSL 桥接与安装程序
+windowsapp/         原生 Windows 客户端、内置运行时与安装程序
 shared/            iOS / macOS 共用的原生 Markdown / 数学渲染
 apodex/             桌面 TUI、配置与原生客户端桥接
 frontier_agent/     上游框架及本分支模型适配

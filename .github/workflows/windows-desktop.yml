@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['windowsapp/**', 'frontier_agent/infra/desktop_browser_relay.py', '.github/workflows/windows-desktop.yml']
+    paths: ['windowsapp/**', 'apodex/**', 'frontier_agent/**', 'plugins/**', 'workflows/**', 'pyproject.toml', 'uv.lock', '.github/workflows/windows-desktop.yml']
   pull_request:
-    paths: ['windowsapp/**', '.github/workflows/windows-desktop.yml']
+    paths: ['windowsapp/**', 'apodex/**', 'frontier_agent/**', 'plugins/**', 'workflows/**', 'pyproject.toml', 'uv.lock', '.github/workflows/windows-desktop.yml']
 permissions:
   contents: read
 jobs:

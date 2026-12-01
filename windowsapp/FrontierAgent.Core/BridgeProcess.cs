@@ -19,6 +19,8 @@ public sealed class BridgeProcess : IAsyncDisposable
     {
         if (Alive) throw new InvalidOperationException("已有研究进程。");
         var env = probe ? new Dictionary<string, string>() : settings.EnvironmentOverlay();
+        if (!string.IsNullOrWhiteSpace(settings.CodexExecutable))
+            env["FRONTIER_AGENT_CODEX_BIN"] = BundledRuntime.Codex(settings.CodexExecutable);
         if (conversation.Distribution.Length > 0 || conversation.Workspace.StartsWith('/'))
             throw new InvalidOperationException("这是旧版 WSL 会话，可查看和导出记录。请新建研究以使用内置 Windows 引擎。");
         var workspace = conversation.Workspace.Length > 0 ? conversation.Workspace : settings.Workspace;

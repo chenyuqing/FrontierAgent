@@ -8,6 +8,7 @@
 | ApodexAI/FrontierAgent | 桌面框架、TUI、工作流及评估代码 | [Apache-2.0](LICENSE)；[上游仓库](https://github.com/ApodexAI/FrontierAgent) |
 | OpenAI Codex（Android） | 官方 0.172.0 ARM64 / x86_64 执行文件，构建时下载 | [LICENSE](androidapp/app/src/main/assets/codex/LICENSE)、[NOTICE](androidapp/app/src/main/assets/codex/NOTICE)；版本/哈希见 `androidapp/prepare-codex.py`、`codex-binaries.json` |
 | OpenAI Codex（iOS） | 官方 0.130.0 ARM64 Linux musl 执行文件 | [LICENSE](iosapp/Runtime/Notices/codex-LICENSE)、[NOTICE](iosapp/Runtime/Notices/codex-NOTICE)；[固定来源](iosapp/Runtime/versions.json) |
+| Windows 内置运行时 | CPython 3.12.10、官方 Codex 0.172.0 完整 Windows 包、MinGit 2.52.0.windows.1、锁定的 FA Python 依赖 | [来源与许可](windowsapp/Notices/RUNTIME.md)、[版本/哈希](windowsapp/runtime-versions.json)；保留上游许可、资源、包元数据和构建时文件校验清单 |
 | OpenMinis/ish-arm64 | iOS 内进程 ARM64 Linux 解释内核，关闭 JIT | [许可](iosapp/Runtime/Notices/ish-LICENSE.md)、[GPLv3](iosapp/Runtime/Notices/GPL-3.0.txt)、[iOS 附加声明](iosapp/Runtime/Notices/ish-LICENSE.IOS) |
 | Alpine 3.21.3 / BusyBox | iOS 最小 guest 文件系统 | BusyBox [GPL-2.0-only](iosapp/Runtime/Notices/GPL-2.0.txt)；来源见 [Runtime 说明](iosapp/Runtime/Notices/THIRD-PARTY.md) |
 | musl | iOS guest 标准库 | [版权和 MIT 许可](iosapp/Runtime/Notices/musl-COPYRIGHT) |
