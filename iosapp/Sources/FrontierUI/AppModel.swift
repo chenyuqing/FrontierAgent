@@ -192,11 +192,21 @@ enum KeyVault {
             } else { imageClient = nil }
             let initialSteps = session.history.filter { $0["role"].string == "assistant" || $0["role"].string == "tool" }.count
             let engine = try AgentEngine(session: session, store: store, model: try modelClient(), web: browser, images: imageClient, imageAvailability: imageAvailability) { [weak self] current in
-                self?.session = current; self?.refreshFiles()
+                guard let self, self.session.id == current.id else { return }
+                // The composer belongs to the user while the engine updates its
+                // own snapshot of the conversation. Never replace newer input.
+                var merged = current
+                merged.draft = self.session.draft
+                self.session = merged
+                if merged.draft != current.draft {
+                    do { try store.save(merged) } catch { self.notice = safeError(error) }
+                }
+                self.refreshFiles()
                 #if os(iOS)
-                self?.continuedResearch.update(completedSteps: max(0, current.history.filter { $0["role"].string == "assistant" || $0["role"].string == "tool" }.count - initialSteps), status: current.status)
+                self.continuedResearch.update(completedSteps: max(0, current.history.filter { $0["role"].string == "assistant" || $0["role"].string == "tool" }.count - initialSteps), status: current.status)
                 #endif
             }
+            if !resuming { session.draft = "" }
             session.running = true
             #if os(iOS)
             requestKeepsScreenAwake = true

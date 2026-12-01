@@ -55,7 +55,12 @@ final class FrontierUITests: XCTestCase {
         XCTAssertEqual(previous.value as? String, "当前位置", "Scrolling into the previous reply must change the blue mark")
         XCTAssertNotEqual(anchor.value as? String, "当前位置")
         scroll.swipeUp(velocity: .slow)
-        XCTAssertEqual(anchor.value as? String, "当前位置", "Scrolling forward must update the mark again")
+        // Opposite swipes do not travel exactly the same distance. Move inside
+        // the next round instead of asserting on its one-pixel boundary.
+        scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.1, thenDragTo: scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.42)))
+        attach(app, "conversation-after-forward-scroll")
+        XCTAssertEqual(anchor.value as? String, "当前位置", "Scrolling forward must update the mark again; position: \(String(describing: scroll.value)); question: \(target.frame); viewport: \(scroll.frame)")
         XCTAssertTrue(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.buttons["messageAnchor-11"])], timeout: 5) == .completed)
         XCTAssertTrue(bottom.isHittable)
         bottom.tap()

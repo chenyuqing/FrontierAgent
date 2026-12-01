@@ -12,6 +12,7 @@ import FrontierUI
 }
 
 @MainActor func main() async throws {
+    try await checkDraftDuringRequest()
     try checkConversationReadingPosition()
     try checkSessionDeletion()
     var count = 0
