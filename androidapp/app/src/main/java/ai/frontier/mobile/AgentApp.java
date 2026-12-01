@@ -51,7 +51,13 @@ public final class AgentApp extends Application {
 
     public void subscribe(Runnable listener) { this.listener = listener; }
     public void unsubscribe(Runnable listener) { if (this.listener == listener) this.listener = null; }
-    public boolean busy() { return busy; }
+    private volatile boolean importing;
+    public synchronized boolean beginImport() { if (busy || importing) return false; importing = true; changed(); return true; }
+    public boolean importing() { return importing; }
+    void importDocument(Runnable operation) { worker.execute(operation); }
+    public synchronized void endImport() { importing = false; changed(); }
+    public boolean busy() { return busy || importing; }
+    public boolean keepsScreenAwake() { return busy && !stopped; }
     void foregroundStarted() {
         CountDownLatch ready = foregroundReady;
         if (ready != null) ready.countDown();
@@ -64,14 +70,14 @@ public final class AgentApp extends Application {
     public synchronized int mode() { return mode; }
     public synchronized String researchScope() { return session.optString("research_scope", "web"); }
     public synchronized void setResearchScope(String scope) throws Exception {
-        if (busy) throw new IOException("请在任务完成或停止后调整范围");
+        if (busy || importing) throw new IOException("请在任务完成或停止后调整范围");
         if (!Arrays.asList("web", "documents").contains(scope)) throw new IOException("研究范围无效");
         if (scope.equals(researchScope())) return;
         if (session.has("research_state")) throw new IOException("本会话已有研究证据；请新建会话后选择新的范围");
         session.put("research_scope", scope); save(); changed();
     }
     public synchronized void setMode(int value) throws Exception {
-        if (busy) throw new IOException("请在任务完成或停止后切换模式");
+        if (busy || importing) throw new IOException("请在任务完成或停止后切换模式");
         if (value < 0 || value >= MODES.length) throw new IllegalArgumentException("模式无效");
         mode = value; session.put("mode", value); save();
         getSharedPreferences("preferences", MODE_PRIVATE).edit().putInt("mode", value).apply(); changed();
@@ -96,7 +102,7 @@ public final class AgentApp extends Application {
     }
 
     public synchronized void newSession() throws Exception {
-        if (busy) throw new IOException("请先停止当前任务");
+        if (busy || importing) throw new IOException("请先停止当前任务");
         String id = UUID.randomUUID().toString();
         mode = getSharedPreferences("preferences", MODE_PRIVATE).getInt("mode", 2);
         session = new JSONObject().put("id", id).put("title", "新的会话").put("messages", new JSONArray())
@@ -106,7 +112,7 @@ public final class AgentApp extends Application {
     }
 
     public synchronized void load(File file) throws Exception {
-        if (busy) throw new IOException("请先停止当前任务");
+        if (busy || importing) throw new IOException("请先停止当前任务");
         if (!file.getCanonicalFile().getParentFile().equals(new File(getFilesDir(), "sessions").getCanonicalFile())) {
             throw new IOException("会话路径无效");
         }
@@ -128,7 +134,7 @@ public final class AgentApp extends Application {
     }
 
     public synchronized void deleteSession(File file) throws Exception {
-        if(busy)throw new IOException("请先停止当前任务再删除会话");
+        if(busy || importing)throw new IOException("请先停止当前任务再删除会话");
         File directory=new File(getFilesDir(),"sessions").getCanonicalFile();
         if(!file.getCanonicalFile().getParentFile().equals(directory)||!file.getName().endsWith(".json"))throw new IOException("会话路径无效");
         UUID id=UUID.fromString(file.getName().substring(0,file.getName().length()-5));
@@ -149,7 +155,8 @@ public final class AgentApp extends Application {
         changed();
     }
 
-    synchronized void toolMessage(String name, JSONObject args, String result, boolean success) {
+    synchronized void toolMessage(String name, JSONObject args, String result, boolean success) { toolMessage(name, args, result, success, -1); }
+    synchronized void toolMessage(String name, JSONObject args, String result, boolean success, long elapsedMs) {
         try {
             String target = args.optString("query", args.optString("url", args.optString("path", args.optString("question_id", ""))));
             String label = AgentEngine.toolLabel(name).replace("正在", success ? "已" : "未完成：");
@@ -163,19 +170,19 @@ public final class AgentApp extends Application {
             session.getJSONArray("messages").put(new JSONObject().put("role", "tool")
                     .put("content", label + (target.isEmpty() ? "" : " · " + target))
                     .put("detail", detail.substring(0, Math.min(detail.length(), 4000)))
-                    .put("success", success));
+                    .put("success", success).put("tool_name", name).put("tool_target", target).put("elapsed_ms", elapsedMs));
             save();
         } catch (Exception e) { status = "保存工具记录失败"; }
         changed();
     }
 
     public synchronized void start(String text) throws Exception {
-        if (busy || text.trim().isEmpty()) return;
+        if (busy || importing || text.trim().isEmpty()) return;
         try { start(text, createModel(), false); }
         catch (Exception e) { preflightFailed(text, false, e); }
     }
 
-    public synchronized boolean canRetry() { return !busy && !SessionRecovery.request(session).isEmpty(); }
+    public synchronized boolean canRetry() { return !busy && !importing && !SessionRecovery.request(session).isEmpty(); }
     public synchronized void retry() throws Exception {
         if (!canRetry()) return;
         String request = SessionRecovery.request(session);
@@ -189,7 +196,7 @@ public final class AgentApp extends Application {
     }
     synchronized void start(String text, CancellableModel selectedModel) throws Exception { start(text, selectedModel, false); }
     private synchronized void start(String text, CancellableModel selectedModel, boolean resuming) throws Exception {
-        if (busy || text.trim().isEmpty()) return;
+        if (busy || importing || text.trim().isEmpty()) return;
         if (text.length() > 16_000) throw new IOException("单次输入最多 16,000 字，请分段发送或导入文件");
         session.put("pending_request", text);
         if (!resuming) session.put("pending_started", false);
@@ -233,10 +240,12 @@ public final class AgentApp extends Application {
                     String result = switch (name) {
                         case "web_search" -> {
                             if (browser == null) throw new IOException("安卓 WebView 不可用，请更新系统浏览器组件");
+                            configureSearch();
                             yield browser.search(args.getString("query"));
                         }
                         case "web_open" -> {
                             if (browser == null) throw new IOException("安卓 WebView 不可用，请更新系统浏览器组件");
+                            configureSearch();
                             yield browser.read(args.getString("url"), args.optInt("offset", 0));
                         }
                         case "generate_image" -> {
@@ -266,8 +275,8 @@ public final class AgentApp extends Application {
                     }
                     public void completed() throws Exception { synchronized (AgentApp.this) { session.remove("pending_request"); save(); } }
                     public boolean cancelled() { return stopped; }
-                    public void toolResult(String name, JSONObject args, String result, boolean success) {
-                        AgentApp.this.toolMessage(name, args, result, success);
+                    public void timedToolResult(String name, JSONObject args, String result, boolean success, long elapsedMs) {
+                        AgentApp.this.toolMessage(name, args, result, success, elapsedMs);
                     }
                     public void researchState(JSONObject value) throws Exception { AgentApp.this.researchState(value); }
                 }, previous, text, useResearch, notebook, resuming, preferWeb);
@@ -286,6 +295,12 @@ public final class AgentApp extends Application {
             }
         });
         changed();
+    }
+
+    private void configureSearch() throws Exception {
+        boolean enabled = settings.searchEnabled();
+        browser.configureSearch(enabled ? settings.fathom() : null, enabled,
+                settings.searchBrowserFallback(), settings.searchExtractFallback());
     }
 
     public void cancel() {

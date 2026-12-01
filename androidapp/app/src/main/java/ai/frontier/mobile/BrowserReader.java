@@ -25,7 +25,33 @@ public final class BrowserReader {
     private int generation;
     private String navigationUrl = "";
     private boolean navigationStarted;
-    private int textOffset;
+    private final WebPages cache = new WebPages();
+    private volatile FathomSearch fathom, activeFathom;
+    private volatile boolean fathomEnabled, browserFallback = true, extractFallback = true;
+    private volatile int cancellation;
+    static final String EXTRACTION_SCRIPT = """
+(() => {
+ const host=location.hostname, bing=host==='bing.com'||host.endsWith('.bing.com');
+ const duck=host==='duckduckgo.com'||host.endsWith('.duckduckgo.com');
+ const search=(bing&&location.pathname==='/search')||(duck&&location.pathname.startsWith('/html'));
+ const nodes=search?Array.from(document.querySelectorAll(bing?'li.b_algo':'.result')):[];
+ const results=nodes.map(el=>{
+   const a=el.querySelector(bing?'h2 a[href]':'.result__a[href]'); if(!a)return null;
+   let url=a.href;
+   try {const u=new URL(url); const h=u.hostname;
+     if((h==='bing.com'||h.endsWith('.bing.com'))&&u.pathname.startsWith('/ck/a')) {
+       const v=u.searchParams.get('u'); if(v?.startsWith('a1')) {let s=v.slice(2).replace(/-/g,'+').replace(/_/g,'/');s+='='.repeat((4-s.length%4)%4);url=new TextDecoder().decode(Uint8Array.from(atob(s),c=>c.charCodeAt(0)));}
+     }
+     if(h==='duckduckgo.com'||h.endsWith('.duckduckgo.com'))url=u.searchParams.get('uddg')||url;
+   } catch {}
+   return {title:(a.innerText||'').trim().slice(0,240),url,snippet:(el.querySelector(bing?'.b_caption p':'.result__snippet')?.innerText||'').slice(0,700)};
+ }).filter(Boolean).slice(0,12);
+ const node=document.querySelector('main,article,[role="main"]')||document.body;
+ const text=(node?.innerText||'').slice(0,500000);
+ const challenge=!!document.querySelector('#challenge-form,#anomaly-form,.anomaly-modal,#b_captcha,iframe[src*="captcha"]')||/^(just a moment|access denied|verify you are human|验证您的身份)/i.test(document.title.trim());
+ return JSON.stringify({url:location.href,title:document.title.slice(0,300),text,results,challenge,search});
+})()
+        """;
     public String lastUrl = "";
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -47,10 +73,15 @@ public final class BrowserReader {
             }
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest request) {
                 try { Endpoint.web(request.getUrl().toString()); return false; }
-                catch (Exception e) { fail("该网页跳转不受支持"); return true; }
+                catch (Exception e) {
+                    if (!request.isForMainFrame() && (request.getUrl().toString().equals("about:blank") || request.getUrl().toString().equals("about:srcdoc"))) return false;
+                    if (request.isForMainFrame()) fail("网页主页面跳转到不支持的地址，请换用公开 HTTPS 来源");
+                    return true;
+                }
             }
             @Override public void onReceivedSslError(WebView v, SslErrorHandler handler, SslError error) {
-                handler.cancel(); fail("网页证书验证失败，已停止访问");
+                handler.cancel();
+                if (sameDocument(error.getUrl(), navigationUrl)) fail("网页证书验证失败，已停止访问");
             }
             @Override public void onReceivedError(WebView v, WebResourceRequest req, WebResourceError error) {
                 if (req.isForMainFrame()) {
@@ -75,34 +106,77 @@ public final class BrowserReader {
     }
 
     public String search(String query) throws Exception {
-        return read("https://www.bing.com/search?q=" + URLEncoder.encode(query, "UTF-8"));
+        if (query.trim().isEmpty() || query.length() > 500) throw new java.io.IOException("搜索词需为 1–500 字符");
+        int token = cancellation;
+        FathomSearch client = fathom;
+        if (fathomEnabled && client != null) {
+            activeFathom = client;
+            try { checkCancellation(token); String result = client.search(query).toString(); checkCancellation(token); return result; }
+            catch (Exception e) { checkCancellation(token); if (!browserFallback) throw e; }
+            finally { if (activeFathom == client) activeFathom = null; }
+        }
+        StringBuilder failures = new StringBuilder();
+        String[] endpoints = {"https://www.bing.com/search?q=", "https://html.duckduckgo.com/html/?q="};
+        String[] providers = {"Bing", "DuckDuckGo"};
+        for (int i = 0; i < endpoints.length; i++) {
+            checkCancellation(token);
+            try {
+                org.json.JSONObject page = new org.json.JSONObject(load(endpoints[i] + URLEncoder.encode(query, "UTF-8"), token));
+                return WebPages.search(page, query, providers[i], i > 0).toString();
+            } catch (InterruptedException e) { throw e; }
+            catch (Exception e) { failures.append(providers[i]).append("：").append(AgentEngine.safeError(e)).append("\n"); }
+        }
+        if (token != cancellation) throw new InterruptedException("已停止搜索");
+        throw new java.io.IOException("搜索入口均未成功。\n" + failures + "请换查询或直接提供公开 HTTPS 来源。");
     }
-
-    public String read(String url) throws Exception {
-        return read(url, 0);
-    }
-
+    public String read(String url) throws Exception { return read(url, 0); }
+    public void invalidate(String url) { cache.invalidate(url); }
     public String read(String url, int offset) throws Exception {
-        if (offset < 0 || offset > 2_000_000) throw new java.io.IOException("正文读取位置无效");
+        int token = cancellation;
+        checkCancellation(token);
+        String target = Endpoint.web(url);
+        org.json.JSONObject page = cache.get(target);
+        if (page == null) {
+            FathomSearch client = fathom;
+            if (fathomEnabled && client != null) {
+                activeFathom = client;
+                try { checkCancellation(token); page = client.extract(target); checkCancellation(token); }
+                catch (Exception e) { checkCancellation(token); if (!extractFallback) throw e; }
+                finally { if (activeFathom == client) activeFathom = null; }
+            }
+            if (page == null) page = new org.json.JSONObject(load(target, token));
+            Endpoint.web(page.getString("url"));
+            if (page.optBoolean("challenge")) throw new java.io.IOException("此来源需要网站验证，请换用公开可读来源");
+            if (page.optString("text").trim().length() < 40) throw new java.io.IOException("网页正文为空或过短，请换来源");
+            cache.put(target, page);
+        }
+        checkCancellation(token);
+        return WebPages.page(page, offset).toString();
+    }
+    public void configureSearch(FathomSearch client, boolean enabled, boolean browserFallback, boolean extractFallback) {
+        this.fathom = client; this.fathomEnabled = enabled; this.browserFallback = browserFallback; this.extractFallback = extractFallback;
+    }
+    private void checkCancellation(int token) throws InterruptedException {
+        if (token != cancellation || Thread.currentThread().isInterrupted()) throw new InterruptedException("已停止浏览");
+    }
+    private String load(String url, int token) throws Exception {
+        checkCancellation(token);
         String target = Endpoint.web(url);
         CompletableFuture<String> future = new CompletableFuture<>();
         main.post(() -> {
+            if (token != cancellation) { future.completeExceptionally(new InterruptedException("已停止浏览")); return; }
             generation++;
             if (pending != null && !pending.isDone()) pending.completeExceptionally(new IllegalStateException("浏览器忙碌"));
-            view.stopLoading();
-            navigationUrl = ""; navigationStarted = false;
-            textOffset = offset;
-            pending = future;
+            view.stopLoading(); navigationUrl = ""; navigationStarted = false; pending = future;
             view.loadUrl(target);
         });
         try { return future.get(45, TimeUnit.SECONDS); }
         catch (java.util.concurrent.ExecutionException e) {
+            if (token != cancellation || e.getCause() instanceof InterruptedException) throw new InterruptedException("已停止浏览");
             throw new java.io.IOException(e.getCause() == null ? "网页读取失败" : e.getCause().getMessage());
         }
-        catch (java.util.concurrent.TimeoutException e) { throw new java.io.IOException("网页等待超时，请在浏览页查看后重试"); }
-        finally {
-            main.post(() -> { if (pending == future) { pending = null; view.stopLoading(); } });
-        }
+        catch (java.util.concurrent.TimeoutException e) { throw new java.io.IOException("网页等待超时，请换一个来源"); }
+        finally { main.post(() -> { if (pending == future) { pending = null; view.stopLoading(); } }); }
     }
 
     private static boolean sameDocument(String a, String b) {
@@ -110,18 +184,7 @@ public final class BrowserReader {
     }
 
     private void extract(int version, String expectedUrl) {
-        String script = "(()=>{const isSearch=location.hostname.endsWith('bing.com')&&location.pathname==='/search';"
-                + "const anchors=isSearch?Array.from(document.querySelectorAll('li.b_algo h2 a[href]')):[];"
-                + "const chosen=anchors.length?anchors:Array.from(document.querySelectorAll('main a[href],article a[href],[role=main] a[href]'));"
-                + "const links=(chosen.length?chosen:Array.from(document.querySelectorAll('a[href]'))).filter(a=>a.innerText.trim()&&a.href.startsWith('https://')).slice(0,40).map(a=>{"
-                + "let url=a.href;try{const u=new URL(url);if(u.hostname.endsWith('bing.com')&&u.pathname==='/ck/a'){const v=u.searchParams.get('u');"
-                + "if(v&&v.startsWith('a1')){const decoded=atob(v.slice(2).replace(/-/g,'+').replace(/_/g,'/'));if(decoded.startsWith('https://'))url=decoded;}}}catch(e){}"
-                + "return {text:a.innerText.trim().slice(0,150),url};});"
-                + "const main=document.querySelector('main,article,[role=main]');const body=(main?.innerText||document.body?.innerText||'');"
-                + "const start=" + textOffset + ";const end=Math.min(body.length,start+16000);"
-                + "return JSON.stringify({title:document.title,url:location.href,text:body.slice(start,end),text_start:start,total_chars:body.length,"
-                + "next_offset:end<body.length?end:null,links});})()";
-        view.evaluateJavascript(script, raw -> {
+        view.evaluateJavascript(EXTRACTION_SCRIPT, raw -> {
             if (generation != version || pending == null || pending.isDone()) return;
             try {
                 Object parsed = new JSONTokener(raw).nextValue();
@@ -140,6 +203,8 @@ public final class BrowserReader {
     }
 
     public void cancel() {
+        cancellation++;
+        FathomSearch request = activeFathom; if (request != null) request.cancel();
         main.post(() -> { generation++; view.stopLoading(); fail("用户已停止浏览"); pending = null; });
     }
 }

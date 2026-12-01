@@ -15,6 +15,7 @@ public final class AgentEngine {
         void checkpoint(JSONArray history) throws Exception;
         boolean cancelled();
         default void toolResult(String name, JSONObject args, String result, boolean success) {}
+        default void timedToolResult(String name, JSONObject args, String result, boolean success, long elapsedMs) { toolResult(name, args, result, success); }
         default void researchState(JSONObject state) throws Exception {}
         default void completed() throws Exception {}
     }
@@ -59,7 +60,7 @@ public final class AgentEngine {
             checkCancelled(observer);
             observer.status((notebook == null ? "正在思考 · " : "深度研究 · ") + (turn + 1) + "/" + maxTurns);
             JSONArray request = new JSONArray().put(new JSONObject().put("role", "system")
-                    .put("content", systemPrompt(research, preferWeb || notebook != null) + "\n生图状态：" + tools.imageAvailability() + "。需要图片、封面、海报、插图时使用 generate_image，不要在未检查配置前说不能生图。可根据上下文自行整理提示；普通问答不强制配图。生成图片不能作为研究事实证据。" + (notebook == null ? "" : "\n" + ResearchState.instructions())));
+                    .put("content", systemPrompt(research, preferWeb || notebook != null) + "\n导入 PDF 的文字层保存在 inputs/*.pdf.txt，引用应注明原始页码；无文字页标记不是证据。outputs/*.pdf 是导出副本，读取原 Markdown 报告。\n生图状态：" + tools.imageAvailability() + "。需要图片、封面、海报、插图时使用 generate_image，不要在未检查配置前说不能生图。可根据上下文自行整理提示；普通问答不强制配图。生成图片不能作为研究事实证据。" + (notebook == null ? "" : "\n" + ResearchState.instructions())));
             if (notebook != null) {
                 notebook.turn();
                 request.put(new JSONObject().put("role", "system").put("content", notebook.context()));
@@ -77,7 +78,7 @@ public final class AgentEngine {
             for (int i = start; i < history.length(); i++) request.put(history.get(i));
             JSONArray available = schemas(research);
             if (notebook != null) { JSONArray extra = ResearchState.schemas(); for (int i = 0; i < extra.length(); i++) available.put(extra.get(i)); }
-            JSONObject reply = ModelClient.normalizeReply(model.chat(request, available));
+            JSONObject reply = ModelClient.normalizeReply(NetworkRecovery.complete(model, request, available, observer));
             checkCancelled(observer);
             String content = ModelClient.contentText(reply);
             JSONArray calls = reply.optJSONArray("tool_calls");
@@ -130,6 +131,7 @@ public final class AgentEngine {
                 JSONObject call = calls.getJSONObject(i);
                 JSONObject function = call.getJSONObject("function");
                 String name = function.getString("name");
+                long began = System.nanoTime();
                 String result;
                 String displayResult = null;
                 JSONObject args = new JSONObject();
@@ -142,6 +144,9 @@ public final class AgentEngine {
                     try {
                         if (!isAllowed(name, research) && !(notebook != null && notebook.handles(name))) throw new IllegalArgumentException("该工具当前不可用");
                         args = new JSONObject(function.optString("arguments", "{}"));
+                        String target = args.optString("query", args.optString("url", args.optString("path", "")));
+                        if (name.equals("web_open")) { try { target = new java.net.URI(target).getHost(); } catch (Exception ignored) { target = "网页"; } }
+                        observer.status(toolLabel(name) + (target == null || target.isEmpty() ? "" : " · " + target.substring(0, Math.min(100, target.length()))));
                         if (name.equals("generate_image")) {
                             imageUsed = true;
                             if (!tools.imageAvailability().startsWith("可用")) throw new java.io.IOException(tools.imageAvailability());
@@ -172,7 +177,7 @@ public final class AgentEngine {
                     if (readStarted && !success) notebook.observe(name, args, result, false);
                     observer.researchState(notebook.snapshot());
                 }
-                observer.toolResult(name, args, success && displayResult != null ? displayResult : result, success);
+                observer.timedToolResult(name, args, success && displayResult != null ? displayResult : result, success, (System.nanoTime() - began) / 1_000_000);
                 history.put(new JSONObject().put("role", "tool").put("tool_call_id", call.getString("id"))
                         .put("content", result.length() > 24_000 ? result.substring(0, 24_000) + "\n[结果截断]" : result));
             }

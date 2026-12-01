@@ -139,7 +139,10 @@ final class CodexCliClient implements CancellableModel {
             String log;
             synchronized (captured) { log = new String(captured.toByteArray(), StandardCharsets.UTF_8); }
             if (diagnostics != null && process.exitValue() != 0) diagnostics.accept(log.replace(key, "[REDACTED]"));
-            if (process.exitValue() != 0) throw new IOException(errorSummary(log, process.exitValue()));
+            if (process.exitValue() != 0) {
+                if (network.connectionFailure() != null) throw network.connectionFailure();
+                throw new IOException(errorSummary(log, process.exitValue()));
+            }
             return log;
         } finally {
             network.close();

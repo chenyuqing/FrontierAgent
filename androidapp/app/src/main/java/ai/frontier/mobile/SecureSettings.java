@@ -52,6 +52,32 @@ public final class SecureSettings {
     public boolean useCodex() { ModelGroup g=selected("chat"); return g!=null && g.transport.equals("codex"); }
     public String effort() { ModelGroup g=selected("chat"); return g==null ? "" : g.effort; }
     public boolean hasKey(String id) { return prefs.contains("key_"+id); }
+    public String searchEndpoint() { return prefs.getString("fathom_endpoint", "https://fathomsearch.xyz"); }
+    public String searchEngine() { return prefs.getString("fathom_engine", "automatic"); }
+    public boolean searchEnabled() { return prefs.getBoolean("fathom_enabled", false); }
+    public boolean searchBrowserFallback() { return prefs.getBoolean("fathom_browser_fallback", true); }
+    public boolean searchExtractFallback() { return prefs.getBoolean("fathom_extract_fallback", true); }
+    public String searchKey() throws Exception { return prefs.contains("fathom_key") ? decrypt(prefs.getString("fathom_key", ""), prefs.getString("fathom_iv", "")) : ""; }
+    public synchronized void saveSearch(String endpoint, String engine, String apiKey, boolean enabled, boolean browserFallback, boolean extractFallback) throws Exception {
+        String base = FathomSearch.base(endpoint);
+        if (!java.util.Arrays.asList("automatic", "google", "bing", "combined").contains(engine)) throw new IllegalArgumentException("搜索引擎无效");
+        String clean = apiKey.trim(); if (enabled && clean.isEmpty() && !prefs.contains("fathom_key")) throw new IllegalArgumentException("启用 Fathom 搜索时请填写 API Key");
+        if (!clean.isEmpty() && (clean.length() > 2048 || clean.chars().anyMatch(Character::isISOControl))) throw new IllegalArgumentException("Fathom API Key 格式无效");
+        SharedPreferences.Editor edit = prefs.edit().putString("fathom_endpoint", base).putString("fathom_engine", engine).putBoolean("fathom_enabled", enabled)
+                .putBoolean("fathom_browser_fallback", browserFallback).putBoolean("fathom_extract_fallback", extractFallback);
+        if (!clean.isEmpty()) {
+            Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding"); cipher.init(Cipher.ENCRYPT_MODE,encryptionKey());
+            edit.putString("fathom_key",Base64.encodeToString(cipher.doFinal(clean.getBytes(java.nio.charset.StandardCharsets.UTF_8)),Base64.NO_WRAP));
+            edit.putString("fathom_iv",Base64.encodeToString(cipher.getIV(),Base64.NO_WRAP));
+        }
+        if (!edit.commit()) throw new java.io.IOException("无法保存搜索设置");
+    }
+    private String decrypt(String encrypted, String iv) throws Exception {
+        Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.DECRYPT_MODE,encryptionKey(),new GCMParameterSpec(128,Base64.decode(iv,Base64.NO_WRAP)));
+        return new String(cipher.doFinal(Base64.decode(encrypted,Base64.NO_WRAP)),java.nio.charset.StandardCharsets.UTF_8);
+    }
+    public FathomSearch fathom() throws Exception { return new FathomSearch(searchEndpoint(), searchKey(), searchEngine()); }
     private SecretKey encryptionKey() throws Exception {
         KeyStore store=KeyStore.getInstance("AndroidKeyStore"); store.load(null);
         if (!store.containsAlias(ALIAS)) {

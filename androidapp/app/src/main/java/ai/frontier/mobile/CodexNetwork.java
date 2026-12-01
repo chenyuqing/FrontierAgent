@@ -11,6 +11,8 @@ import java.util.concurrent.*;
  * this class never terminates TLS, reads API keys, or rewrites HTTP requests. */
 final class CodexNetwork implements AutoCloseable {
     private final ServerSocket server;
+    private volatile IOException connectionFailure;
+    IOException connectionFailure() { return connectionFailure; }
     private final URI endpoint;
     private final String password = UUID.randomUUID().toString();
     private final String authorization = "Basic " + Base64.getEncoder().encodeToString(("fa:" + password).getBytes(StandardCharsets.US_ASCII));
@@ -62,7 +64,8 @@ final class CodexNetwork implements AutoCloseable {
             if (!authenticated || request.length != 3 || !request[0].equals("CONNECT") || !request[1].equalsIgnoreCase(authority)) {
                 client.getOutputStream().write("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n".getBytes(StandardCharsets.US_ASCII)); return;
             }
-            upstream.connect(new InetSocketAddress(endpoint.getHost(), port), 15000);
+            try { upstream.connect(new InetSocketAddress(endpoint.getHost(), port), 15000); connectionFailure = null; }
+            catch (IOException error) { connectionFailure = error; throw error; }
             upstream.setSoTimeout(150000); client.setSoTimeout(150000);
             client.getOutputStream().write("HTTP/1.1 200 Connection Established\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
             Future<?> upload = workers.submit(() -> copy(client, upstream));

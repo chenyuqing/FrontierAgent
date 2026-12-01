@@ -52,3 +52,10 @@ FA 使用原生 UI 和网络转发；没有引入该示例中的版本伪装、�
   https://github.com/ForNeVeR/xaml-math — MIT and OFL-1.1. License and font notices
   ship in `windowsapp/Notices`. The self-contained distribution also includes
   the Microsoft .NET runtime and its original license notices.
+
+## Mobile PDF handling
+
+- iOS uses the system PDFKit / TextKit / UIKit frameworks for text extraction and paginated exports.
+- Android uses unmodified `com.tom-roush:pdfbox-android:2.0.27.0` (Apache-2.0) for text extraction; native `PdfDocument` draws report exports. PDFBox LICENSE and NOTICE are bundled under `androidapp/app/src/main/assets/notices/`.
+- PDFBox declares Bouncy Castle `bcprov-jdk15to18`, `bcpkix-jdk15to18`, and `bcutil-jdk15to18` 1.72 (Bouncy Castle / MIT-style license); its license is bundled in the same directory. No encryption or signature feature is exposed in FA.
+- Fixed Maven artifact URLs and SHA-256 hashes are in `androidapp/pdf-dependencies.json`; `prepare-pdf.py` validates all downloads. Upstream source: https://github.com/TomRoush/PdfBox-Android and https://github.com/bcgit/bc-java/tree/r1rv72.

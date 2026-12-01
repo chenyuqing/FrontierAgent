@@ -14,9 +14,15 @@ import java.util.Set;
 /** Small REST client for the user's optional Fathom search account. */
 public final class FathomSearch {
     private final String endpoint, key, engine;
+    interface Connections { HttpURLConnection open(URL url) throws java.io.IOException; }
+    private final Connections connections;
     private volatile HttpURLConnection active;
     public FathomSearch(String endpoint, String key, String engine) {
+        this(endpoint, key, engine, url -> (HttpURLConnection) url.openConnection());
+    }
+    FathomSearch(String endpoint, String key, String engine, Connections connections) {
         this.endpoint = base(endpoint); this.key = key.trim(); this.engine = engine;
+        this.connections = connections;
         if (this.key.isEmpty() || this.key.length() > 2048 || this.key.chars().anyMatch(Character::isISOControl)) throw new IllegalArgumentException("请填写有效的 Fathom API Key");
     }
     public static String base(String value) {
@@ -85,7 +91,7 @@ public final class FathomSearch {
         return extractResult(raw, safe);
     }
     private JSONObject get(String path) throws Exception {
-        HttpURLConnection connection = (HttpURLConnection)new URL(endpoint + path).openConnection();
+        HttpURLConnection connection = connections.open(new URL(endpoint + path));
         active = connection;
         connection.setRequestMethod("GET"); connection.setConnectTimeout(15000); connection.setReadTimeout(60000); connection.setInstanceFollowRedirects(false);
         connection.setRequestProperty("Accept", "application/json"); connection.setRequestProperty("X-API-KEY", key);
