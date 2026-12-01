@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-BOOTSTRAP = ROOT / 'windowsapp/Bridge/wsl_bootstrap.py'
+BOOTSTRAP = ROOT / 'windowsapp/Bridge/native_bootstrap.py'
 
 
 def invoke(config, extra=b''):
@@ -13,14 +13,8 @@ def invoke(config, extra=b''):
                           capture_output=True, timeout=35, cwd=ROOT)
 
 
-def test_actual_framework_probe(tmp_path):
-    result = invoke(dict(repository=str(ROOT), workspace=str(tmp_path), probe=True))
-    assert result.returncode == 0, result.stderr.decode()
-    assert json.loads(result.stdout)['ok'] is True
-
-
-def test_missing_environment_reports_json_error(tmp_path):
-    result = invoke(dict(repository=str(tmp_path), workspace=str(tmp_path), probe=True))
+def test_relative_workspace_reports_json_error(tmp_path):
+    result = invoke(dict(workspace="relative/path"))
     assert result.returncode == 1
     assert json.loads(result.stdout)['t'] == 'error'
 

@@ -78,3 +78,7 @@ private/
 *.xcarchive/
 *.xcresult/
 workspaces/
+windowsapp/.runtime-cache/
+windowsapp/artifacts/
+windowsapp/**/bin/
+windowsapp/**/obj/

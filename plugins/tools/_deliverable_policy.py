@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextvars
 import os
+import posixpath
 import re
 import stat
 from collections.abc import Iterable
@@ -73,7 +74,10 @@ def _runtime_workspace_root() -> str:
 
 def _canonical_output_path(path: str) -> str:
     """Map a native physical output path into the ``/outputs`` namespace."""
-    normalised = os.path.normpath(str(path or "").strip())
+    raw = str(path or "").strip()
+    if raw == "/outputs" or raw.startswith("/outputs/"):
+        return posixpath.normpath(raw)
+    normalised = os.path.normpath(raw)
     root = _runtime_outputs_root()
     if root == "/outputs":
         return normalised
@@ -82,7 +86,7 @@ def _canonical_output_path(path: str) -> str:
     prefix = root + os.sep
     if normalised.startswith(prefix):
         relative = normalised[len(prefix):]
-        return os.path.normpath(f"/outputs/{relative}")
+        return posixpath.normpath(f"/outputs/{relative.replace(os.sep, '/')}")
     return normalised
 
 
@@ -337,7 +341,7 @@ def _normalise_output_path(path: str) -> str:
         raise ValueError(
             f"declared output path must be an absolute file under /outputs: {raw!r}"
         )
-    normalised = os.path.normpath(raw)
+    normalised = posixpath.normpath(raw.replace("\\", "/"))
     if normalised == "/outputs" or not normalised.startswith("/outputs/"):
         raise ValueError(f"invalid declared output path: {raw!r}")
     if any(ch in normalised for ch in "*?[]{}"):
@@ -742,7 +746,7 @@ def _referenced_output_paths(text: str) -> tuple[str, ...]:
     found: list[str] = []
     for match in _OUTPUT_PATH_RE.finditer(text):
         raw = match.group(0).rstrip(".,:)")
-        path = os.path.normpath(raw)
+        path = posixpath.normpath(raw)
         if path not in found:
             found.append(path)
     return tuple(found)
@@ -1082,7 +1086,7 @@ def _removed_output_paths(segment: str) -> tuple[str, ...]:
     if verb not in {"rm", "unlink", "mv"}:
         return ()
     operands = [
-        os.path.normpath(token)
+        posixpath.normpath(token)
         for token in tokens[1:]
         if not token.startswith("-")
     ]

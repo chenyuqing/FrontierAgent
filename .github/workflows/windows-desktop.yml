@@ -11,16 +11,39 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+      - uses: astral-sh/setup-uv@v4
+        with:
+          python-version: '3.12'
+      - name: Assemble pinned Python, FA, Bash and official Codex package
+        run: uv run --no-project --python 3.12 windowsapp/Scripts/prepare_runtime.py
       - name: Core behavior and actual Windows browser launcher
         run: dotnet run --project windowsapp/FrontierAgent.Checks -c Release
       - name: Publish native x64 client
         run: dotnet publish windowsapp/FrontierAgent.Windows -c Release -r win-x64 --self-contained true -o windowsapp/dist/app -p:DebugType=None -p:DebugSymbols=false
+      - name: Embedded runtime without developer tools on PATH
+        shell: pwsh
+        run: |
+          $app = (Resolve-Path windowsapp/dist/app).Path
+          $runtime = Join-Path $app 'Runtime'
+          $env:PATH = "$runtime/python;$runtime/git/cmd;$runtime/git/usr/bin;$runtime/git/mingw64/bin;$runtime/codex/codex-path;$env:SystemRoot/System32;$env:SystemRoot"
+          $env:PYTHONHOME = "$runtime/python"
+          $env:PYTHONUTF8 = '1'
+          $env:PYTHONIOENCODING = 'utf-8'
+          $env:PYTHONNOUSERSITE = '1'
+          $env:FRONTIER_AGENT_BASH_BIN = "$runtime/git/usr/bin/bash.exe"
+          $env:OPENAI_API_KEY = 'must-not-reach-tools'
+          $script = (Resolve-Path windowsapp/Scripts/check_runtime.py).Path
+          Set-Location $env:RUNNER_TEMP
+          & "$runtime/python/python.exe" -s $script
+          if ($LASTEXITCODE -ne 0) { throw 'Embedded tool runtime failed' }
+          $process = Start-Process "$app/FrontierAgent.exe" -ArgumentList '--runtime-check', "$app/../../artifacts/runtime" -Wait -PassThru
+          if ($process.ExitCode -ne 0) { Get-Content "$app/../../artifacts/runtime/runtime-error.txt"; throw 'Native bridge check failed' }
       - name: Native math, three layout sizes, encrypted settings
         shell: pwsh
         run: |
@@ -41,18 +64,20 @@ jobs:
           }
           & "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe" windowsapp/Scripts/setup.iss
           if ($LASTEXITCODE -ne 0) { throw 'Installer build failed' }
-          Compress-Archive -Path windowsapp/dist/app/* -DestinationPath windowsapp/dist/FrontierAgent-windows-0.1.0-x64.zip
+          Compress-Archive -Path windowsapp/dist/app/* -DestinationPath windowsapp/dist/FrontierAgent-windows-0.2.0-x64.zip
           Get-ChildItem windowsapp/dist -File | Where-Object { $_.Extension -in '.zip', '.exe' } | ForEach-Object {
             (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower() + '  ' + $_.Name
           } | Set-Content windowsapp/dist/SHA256SUMS.txt
       - name: Install, launch installed renderer, uninstall
         shell: pwsh
         run: |
-          $installDir = Join-Path $env:RUNNER_TEMP 'FA install smoke'
-          $setup = Start-Process windowsapp/dist/FrontierAgent-windows-0.1.0-x64-Setup.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$installDir`"" -Wait -PassThru
+          $installDir = Join-Path $env:RUNNER_TEMP 'FA 安装 & space'
+          $setup = Start-Process windowsapp/dist/FrontierAgent-windows-0.2.0-x64-Setup.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$installDir`"" -Wait -PassThru
           if ($setup.ExitCode -ne 0) { throw "Install failed: $($setup.ExitCode)" }
           $check = Start-Process (Join-Path $installDir 'FrontierAgent.exe') -ArgumentList '--render-check', "$PWD/windowsapp/artifacts/installed" -Wait -PassThru
           if ($check.ExitCode -ne 0 -or -not (Test-Path windowsapp/artifacts/installed/result.txt)) { throw 'Installed app failed to render' }
+          $runtime = Start-Process (Join-Path $installDir 'FrontierAgent.exe') -ArgumentList '--runtime-check', "$PWD/windowsapp/artifacts/installed-runtime" -Wait -PassThru
+          if ($runtime.ExitCode -ne 0) { Get-Content windowsapp/artifacts/installed-runtime/runtime-error.txt; throw 'Installed bundled engine failed' }
           $uninstall = Start-Process (Join-Path $installDir 'unins000.exe') -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
           if ($uninstall.ExitCode -ne 0) { throw "Uninstall failed: $($uninstall.ExitCode)" }
           if (Test-Path (Join-Path $installDir 'FrontierAgent.exe')) { throw 'Uninstall left the app executable' }
@@ -74,5 +99,5 @@ jobs:
         with:
           python-version: '3.12'
       - run: uv sync --frozen --extra dev
-      - name: Real FA bridge and WSL bootstrap protocol
+      - name: Real FA bridge and native bootstrap protocol
         run: uv run pytest -q tests/test_desktop_browser_relay.py tests/test_windows_bootstrap.py apodex/tests/test_bridge.py

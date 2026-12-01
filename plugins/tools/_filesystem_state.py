@@ -104,9 +104,9 @@ def _contains(root: str, candidate: str) -> bool:
     """
     if not root:
         return False
-    root = os.path.normpath(root)
-    candidate = os.path.normpath(candidate)
-    return candidate == root or candidate.startswith(root.rstrip("/") + os.sep)
+    root = os.path.normcase(os.path.normpath(root))
+    candidate = os.path.normcase(os.path.normpath(candidate))
+    return candidate == root or candidate.startswith(root.rstrip("/\\") + os.sep)
 
 
 @dataclass(frozen=True)

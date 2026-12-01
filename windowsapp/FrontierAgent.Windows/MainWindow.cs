@@ -91,7 +91,7 @@ internal sealed class MainWindow : Window
     }
     private async Task ConnectAsync()
     {
-        var desired = JsonSerializer.Serialize(new { settings.GroupId, settings.Model, settings.Mode, settings.Effort, settings.Repository, settings.Workspace, settings.CodexExecutable, settings.PreferEgo, settings.BrowserExecutable, group = settings.SelectedGroup });
+        var desired = JsonSerializer.Serialize(new { settings.GroupId, settings.Model, settings.Mode, settings.Effort, settings.Workspace, settings.CodexExecutable, settings.PreferEgo, settings.BrowserExecutable, group = settings.SelectedGroup });
         if (bridge is { Alive: true } && signature == desired) return;
         await DisconnectAsync(); signature = desired;
         var client = new BridgeProcess(); bridge = client; browser.Executable = settings.BrowserExecutable; ready = new(); lastDiagnostic = "";
@@ -103,7 +103,7 @@ internal sealed class MainWindow : Window
             ready?.TrySetResult(false);
             if (current.Running) { current.Failed = true; current.Running = false; current.Entries.Add(new() { Role = "error", Text = lastDiagnostic.Length > 0 ? lastDiagnostic : $"研究进程已退出（{code}）。可以切换模型后重试。" }); dirty = true; }
         });
-        await client.StartAsync(settings, current, File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Bridge/wsl_bootstrap.py")));
+        await client.StartAsync(settings, current);
         if (!await ready.Task.WaitAsync(TimeSpan.FromSeconds(45))) throw new IOException(lastDiagnostic.Length > 0 ? lastDiagnostic : "研究引擎没有就绪，请检查设置。");
     }
     private async Task SendAsync(bool isRetry)
@@ -113,7 +113,7 @@ internal sealed class MainWindow : Window
         try
         {
             _ = settings.EnvironmentOverlay();
-            if (current.Workspace.Length == 0) { current.Workspace = settings.Workspace; current.Distribution = settings.Distribution; }
+            if (current.Workspace.Length == 0) current.Workspace = settings.Workspace;
             if (!sessions.Contains(current)) { sessions.Insert(0, current); RefreshHistory(); }
             if (!isRetry) { current.Begin(text); draft.Clear(); } else { current.Failed = false; current.Running = true; current.Progress = "使用当前模型重试…"; }
             Render(); await ConnectAsync();
@@ -188,8 +188,11 @@ internal sealed class MainWindow : Window
     }
     private void Reveal()
     {
-        if (!current.Outputs.StartsWith('/') || current.Distribution.IndexOfAny(['\\', '/']) >= 0) { MessageBox.Show(this, "当前会话还没有 output 目录。"); return; }
-        var path = "\\\\wsl.localhost\\" + current.Distribution + current.Outputs.Replace('/', '\\');
+        var path = current.Outputs;
+        // Keep old WSL reports reachable, but every new session uses local paths.
+        if (current.Distribution.Length > 0 && path.StartsWith('/') && current.Distribution.IndexOfAny(['\\', '/']) < 0)
+            path = "\\\\wsl.localhost\\" + current.Distribution + path.Replace('/', '\\');
+        if (!Path.IsPathFullyQualified(path) || !Directory.Exists(path)) { MessageBox.Show(this, "当前会话的 output 目录不存在。"); return; }
         System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe") { ArgumentList = { path } });
     }
     private async void OnClosing(object? sender, CancelEventArgs e)

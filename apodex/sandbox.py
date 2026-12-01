@@ -237,6 +237,15 @@ async def run_shell(
     command: str, cwd: str, timeout: int, strategy: Strategy,
 ) -> tuple[int, str, str]:
     """Run *command*, returning ``(exit_code, stdout, stderr)``."""
+    if os.name == "nt" and strategy.name in (NATIVE, HOST):
+        from plugins.tools._sandbox import _build_tool_env
+        from plugins.tools._windows_exec import run_windows_shell
+        result = await asyncio.to_thread(
+            run_windows_shell, command, cwd, timeout,
+            env=_build_tool_env(os.environ.copy(), home=os.environ.get("HOME", cwd),
+                                tmpdir=os.environ.get("TMPDIR", cwd)),
+        )
+        return result.exit_code, result.stdout, result.stderr
     if strategy.name == BWRAP:
         sandbox = _get_bwrap_sandbox(cwd)
         real = str(Path(cwd).expanduser().resolve())

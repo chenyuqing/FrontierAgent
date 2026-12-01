@@ -430,7 +430,7 @@ def _spill_roots():
         roots.append(
             os.path.join(run_dir, "spill") if run_dir
             else os.path.join(
-                tempfile.gettempdir(), f"apodex-spill-{os.getuid()}",
+                tempfile.gettempdir(), f"apodex-spill-{os.getuid() if os.name == 'posix' else 'user'}",
             )
         )
     return roots

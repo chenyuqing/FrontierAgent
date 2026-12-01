@@ -21,11 +21,14 @@ internal sealed class SettingsWindow : Window
         var tabs = new TabControl(); outer.Children.Add(tabs);
         var runtime = new StackPanel { Margin = new Thickness(16) };
         tabs.Items.Add(new TabItem { Header = "运行环境", Content = new ScrollViewer { Content = runtime, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } });
-        runtime.Children.Add(Label("Windows 原生界面，完整研究引擎运行在本机 WSL2。", 17));
-        var distro = Field(runtime, "WSL 发行版", Value.Distribution); distro.TextChanged += (_, _) => Value.Distribution = distro.Text;
-        var repo = Field(runtime, "FA 仓库路径（WSL Linux 路径）", Value.Repository); repo.TextChanged += (_, _) => Value.Repository = repo.Text;
-        var work = Field(runtime, "研究文件夹（WSL Linux 路径）", Value.Workspace); work.TextChanged += (_, _) => Value.Workspace = work.Text;
-        var codex = Field(runtime, "Codex CLI 路径（WSL 内，可留空使用 PATH）", Value.CodexExecutable); codex.TextChanged += (_, _) => Value.CodexExecutable = codex.Text;
+        runtime.Children.Add(Label("FA 研究引擎与 Codex CLI 已内置，可直接在 Windows 运行。", 17));
+        var work = Field(runtime, "研究文件夹", Value.Workspace); work.TextChanged += (_, _) => Value.Workspace = work.Text;
+        runtime.Children.Add(Button("选择研究文件夹", () =>
+        {
+            var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "选择研究文件夹" };
+            if (dialog.ShowDialog(this) == true) work.Text = dialog.FolderName;
+        }));
+        var codex = Field(runtime, "自定义 codex.exe 路径（留空使用内置版本）", Value.CodexExecutable); codex.TextChanged += (_, _) => Value.CodexExecutable = codex.Text;
         var status = Label("");
         runtime.Children.Add(Button("检查研究环境", async () =>
         {
@@ -35,14 +38,24 @@ internal sealed class SettingsWindow : Window
             bridge.Exited += _ => success.TrySetResult(false);
             try
             {
-                await bridge.StartAsync(Value, new(), File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Bridge/wsl_bootstrap.py")), true);
-                if (await success.Task.WaitAsync(TimeSpan.FromSeconds(25))) status.Text = "研究引擎已就绪。";
-                else if (status.Text == "检查中…") status.Text = "检测失败：请按随包说明安装 WSL2、Python 3.12 和 FA 依赖。";
+                await bridge.StartAsync(Value, new(), true);
+                if (await success.Task.WaitAsync(TimeSpan.FromSeconds(35))) status.Text = "内置 FA、Python、Bash 和 Codex CLI 已就绪。";
+                else if (status.Text == "检查中…") status.Text = "检测失败：内置运行时可能不完整，请重新安装完整安装包。";
             }
             catch (Exception e) { status.Text = e.Message; }
         }));
         runtime.Children.Add(status);
-        runtime.Children.Add(Label("模型使用 codex_cli 时，请先在 WSL 中安装并登录 Codex CLI。设置保存后在下一次任务生效。"));
+        runtime.Children.Add(Button("登录 Codex", () =>
+        {
+            try { BundledRuntime.Login(Value.CodexExecutable); status.Text = "请在打开的 Codex 窗口中按提示登录，完成后检查登录状态。"; }
+            catch (Exception e) { status.Text = e.Message; }
+        }));
+        runtime.Children.Add(Button("检查 Codex 登录状态", async () =>
+        {
+            try { status.Text = await BundledRuntime.LoginStatusAsync(Value.CodexExecutable); }
+            catch (Exception e) { status.Text = e.Message; }
+        }));
+        runtime.Children.Add(Label("使用 codex_cli 时先登录 Codex，再在模型组中填写模型 ID。登录保存在当前 Windows 用户的 Codex 配置中。设置保存后在下一次任务生效。"));
         var browser = new StackPanel { Margin = new Thickness(16) };
         tabs.Items.Add(new TabItem { Header = "浏览器", Content = browser });
         var prefer = new CheckBox { Content = "联网研究优先使用 ego-browser", IsChecked = Value.PreferEgo, Margin = new Thickness(0, 8, 0, 14) };

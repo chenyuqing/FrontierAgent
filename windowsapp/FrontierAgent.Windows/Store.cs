@@ -12,7 +12,9 @@ internal static class Store
     public static Settings LoadSettings()
     {
         Directory.CreateDirectory(Root);
-        return File.Exists(SettingsPath) ? JsonSerializer.Deserialize<Settings>(Protect(File.ReadAllBytes(SettingsPath), false)) ?? new() : new();
+        var settings = File.Exists(SettingsPath) ? JsonSerializer.Deserialize<Settings>(Protect(File.ReadAllBytes(SettingsPath), false)) ?? new() : new();
+        settings.MigrateLegacyPaths();
+        return settings;
     }
     public static void SaveSettings(Settings settings) => Atomic(SettingsPath, Protect(JsonSerializer.SerializeToUtf8Bytes(settings), true));
     public static List<Conversation> Conversations() => Directory.Exists(Root)

@@ -84,7 +84,12 @@ def prepare_native_runtime(
     # Commands use one stable path while each session gets a separate scratch
     # tree. Keeping the link stable also lets a cached CurrentSandbox follow
     # /new and /resume without retaining the previous run's working directory.
-    if workspace_link.is_symlink():
+    if os.name == "nt":
+        # Ordinary Windows users cannot create symlinks without Developer Mode.
+        # A session owns its actual scratch directory; GUI session switches start
+        # a fresh bridge, and Session's in-process switches refresh the env path.
+        workspace_link = run_workspace
+    elif workspace_link.is_symlink():
         workspace_link.unlink()
     elif workspace_link.is_dir() and not any(workspace_link.iterdir()):
         workspace_link.rmdir()
@@ -92,7 +97,8 @@ def prepare_native_runtime(
         raise ValueError(
             f"native workspace link is not replaceable: {workspace_link}"
         )
-    workspace_link.symlink_to(run_workspace, target_is_directory=True)
+    if os.name != "nt":
+        workspace_link.symlink_to(run_workspace, target_is_directory=True)
 
     inherited_pythonpath = env.get("PYTHONPATH", "").strip()
     pythonpath = str(python_overlay)
@@ -150,7 +156,7 @@ def prepare_native_runtime(
         "SANDBOX_BACKEND": "native",
         "FRONTIER_AGENT_WORKSPACE_DIR": str(workspace_link),
         "APODEX_SESSION_WORKSPACES_ROOT": str(runs),
-        "APODEX_WORKSPACE_LINK": str(workspace_link),
+        "APODEX_WORKSPACE_LINK": "" if os.name == "nt" else str(workspace_link),
         "APODEX_HOST_WORKSPACE_ROOT": str(runs),
         "APODEX_HOST_WORKSPACE_DIR": str(run_workspace),
         "FRONTIER_AGENT_OUTPUTS_DIR": str(outputs),
@@ -161,6 +167,8 @@ def prepare_native_runtime(
         "APODEX_HOST_OUTPUTS_ROOT": str(runs),
         "APODEX_HOST_INPUTS_DIR": str(inputs),
     })
+    if os.name == "nt":
+        env.update(USERPROFILE=str(home), TEMP=str(tmp), TMP=str(tmp))
     return root
 
 

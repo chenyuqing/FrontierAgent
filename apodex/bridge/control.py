@@ -21,6 +21,7 @@ import contextlib
 import json
 import os
 import sys
+import threading
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -64,6 +65,20 @@ class ControlChannel:
         """
         loop = asyncio.get_running_loop()
         reader = asyncio.StreamReader()
+        if os.name == "nt":
+            # Windows anonymous stdin pipes cannot be registered with IOCP.
+            # A daemon pump uses the SAME buffer as the bootstrap, preserving
+            # commands piped immediately after its configuration line.
+            def pump() -> None:
+                try:
+                    while data := sys.stdin.buffer.read1(65536):
+                        loop.call_soon_threadsafe(reader.feed_data, data)
+                    loop.call_soon_threadsafe(reader.feed_eof)
+                except (OSError, RuntimeError):
+                    if not loop.is_closed():
+                        loop.call_soon_threadsafe(reader.feed_eof)
+            threading.Thread(target=pump, name="fa-control-stdin", daemon=True).start()
+            return reader
         await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(reader), sys.stdin)
         return reader
 

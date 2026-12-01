@@ -512,6 +512,8 @@ async def create_file(
     # filesystem it will actually open (see ``_escapes_write_roots``); the
     # lexical check above cannot follow symlinks in another namespace.
     writer_python = sys.executable if resolve_sandbox_mode() == "native" else "python3"
+    if os.name == "nt":
+        writer_python = writer_python.replace("\\", "/")
     cmd = (
         f"{shlex.quote(writer_python)} - {shlex.quote(runtime_path)} {shlex.quote(payload)} "
         f"{shlex.quote(json.dumps(roots))}"

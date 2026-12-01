@@ -121,6 +121,9 @@ _THREAD_CAP_ENV = {
 # full environment for LLM/search clients; only model-authored bash/python sees
 # this allowlisted projection.
 _TOOL_ENV_ALLOWLIST: frozenset[str] = frozenset({
+    "SYSTEMROOT", "SystemRoot", "WINDIR", "COMSPEC", "PATHEXT",
+    "PYTHONHOME", "PYTHONUTF8", "PYTHONIOENCODING", "PYTHONNOUSERSITE",
+    "PYTHONDONTWRITEBYTECODE",
     "PATH",
     "LANG",
     "LANGUAGE",
@@ -419,7 +422,7 @@ def _build_tool_env(
         # Overlay leads PATH so `python3` is the same interpreter under both
         # backends, and its python3/pip see the baked stack through the .pth.
         projected["VIRTUAL_ENV"] = overlay
-        projected["PATH"] = f"{overlay}/bin:{home}/.local/bin:" + projected.get("PATH", "")
+        projected["PATH"] = os.pathsep.join((f"{overlay}/bin", f"{home}/.local/bin", projected.get("PATH", "")))
         if not overlay_writable:
             # Read-only mount (bwrap): pip must not try to write the overlay, or
             # a genuinely-missing package fails with `[Errno 30] Read-only file
@@ -433,7 +436,7 @@ def _build_tool_env(
     else:
         projected["PIP_TARGET"] = site
         projected["PYTHONPATH"] = site
-        projected["PATH"] = f"{site}/bin:{home}/.local/bin:" + projected.get("PATH", "")
+        projected["PATH"] = os.pathsep.join((f"{site}/bin", f"{home}/.local/bin", projected.get("PATH", "")))
     # setdefault, not assignment: a trusted caller passing an ``env_allow``
     # prefix that covers these (e.g. ``MPL``) means to supply its own.
     projected.setdefault("MPLCONFIGDIR", f"{home}/.cache/matplotlib")
@@ -447,6 +450,8 @@ def _build_tool_env(
     projected.setdefault("NUMBA_CACHE_DIR", f"{home}/.cache/numba")
     projected.setdefault("XDG_CACHE_HOME", f"{home}/.cache")
     projected.update(_THREAD_CAP_ENV)
+    if os.name == "nt":
+        projected.update(USERPROFILE=home, TEMP=tmpdir, TMP=tmpdir)
     return projected
 
 
@@ -1455,8 +1460,7 @@ def _native_same_uid_is_expected() -> bool:
     """
     return (
         os.environ.get("APODEX_IN_NATIVE", "").strip() == "1"
-        and os.name == "posix"
-        and os.geteuid() != 0
+        and (os.name == "nt" or (os.name == "posix" and os.geteuid() != 0))
         and not _require_tool_user()
     )
 
@@ -1605,6 +1609,13 @@ class _CurrentCommands:
         # download_file all previously ran with no memory limit whatsoever.
         # Mirrors _BwrapCommands.run, which caps in the backend for the same
         # reason. See _data_ulimit_cap / _container_mem_limit_mb.
+        if os.name == "nt":
+            from plugins.tools._windows_exec import run_windows_shell
+            return run_windows_shell(
+                command, self._workdir, timeout, input=input,
+                env=_build_tool_env(os.environ.copy(), home=self._runtime_home,
+                                    env_allow=env_allow, tmpdir=self._tmpdir),
+            )
         mem_mb = _container_mem_limit_mb()
         if mem_mb > 0:
             data_cap_effective()  # probe once; warns loudly if it is a no-op here
@@ -2399,7 +2410,7 @@ def spill_root() -> Path:
     # inner jail (``FRONTIER_AGENT_CONTAINER_INNER_BWRAP``). In-process file
     # tools are still scope-checked by ``_path_auth``.
     return _refuse_symlinked_spill_root(
-        Path(tempfile.gettempdir()) / f"apodex-spill-{os.getuid()}",
+        Path(tempfile.gettempdir()) / f"apodex-spill-{os.getuid() if os.name == 'posix' else 'user'}",
     )
 
 
@@ -2517,7 +2528,7 @@ def resolve_runtime_path(path: str) -> str:
     Only an exact alias or a component beneath it is rewritten. Relative paths
     and sibling names such as ``/outputs-old`` are intentionally unchanged.
     """
-    if not path or not os.path.isabs(path):
+    if not path or (not os.path.isabs(path) and not path.startswith("/")):
         return path
     normalized = os.path.normpath(path)
     workspace, outputs, inputs = resolve_mount_dirs()
@@ -2534,6 +2545,7 @@ def resolve_runtime_path(path: str) -> str:
         # them keeps the substitution absolute: an absolute alias that came
         # back as ``outputs/report.docx`` would be resolved against whatever
         # cwd the sandbox process happens to have, which is not this one.
+        alias = os.path.normpath(alias)
         normalized_root = os.path.normpath(os.path.abspath(root))
         if normalized_root == alias:
             continue

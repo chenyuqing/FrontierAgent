@@ -5,6 +5,7 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args.Length == 2 && args[0] == "--runtime-check") return RuntimeChecks.RunAsync(args[1]).GetAwaiter().GetResult();
         var app = new Application();
         app.DispatcherUnhandledException += (_, e) => { MessageBox.Show(e.Exception.Message, "FA"); e.Handled = true; };
         if (args.Length == 2 && args[0] == "--render-check") return RenderChecks.Run(args[1]);

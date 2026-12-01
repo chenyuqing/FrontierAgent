@@ -8,38 +8,28 @@ public sealed class BridgeProcess : IAsyncDisposable
 {
     private readonly SemaphoreSlim writeLock = new(1);
     private Process? process;
+    private ProcessJob? job;
     private Task? drain;
     public event Action<JsonElement>? Event;
     public event Action<string>? Diagnostic;
     public event Action<int>? Exited;
     public bool Alive => process is { HasExited: false };
 
-    public static ProcessStartInfo WslStart(string distribution, string bootstrap)
-    {
-        if (string.IsNullOrWhiteSpace(distribution) || distribution.IndexOfAny(['\r', '\n', '\0']) >= 0)
-            throw new InvalidOperationException("请选择 WSL 发行版。");
-        var start = new ProcessStartInfo("wsl.exe")
-        {
-            UseShellExecute = false, CreateNoWindow = true,
-            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
-            StandardInputEncoding = new UTF8Encoding(false)
-        };
-        foreach (var arg in new[] { "--distribution", distribution, "--exec", "python3", "-u", "-c", bootstrap })
-            start.ArgumentList.Add(arg);
-        return start;
-    }
-
-    public async Task StartAsync(Settings settings, Conversation conversation, string bootstrap, bool probe = false)
+    public async Task StartAsync(Settings settings, Conversation conversation, bool probe = false)
     {
         if (Alive) throw new InvalidOperationException("已有研究进程。");
         var env = probe ? new Dictionary<string, string>() : settings.EnvironmentOverlay();
-        process = Process.Start(WslStart(conversation.Distribution.Length > 0 ? conversation.Distribution : settings.Distribution, bootstrap))
-            ?? throw new IOException("无法启动 WSL。请安装 WSL2 和 Ubuntu。");
+        if (conversation.Distribution.Length > 0 || conversation.Workspace.StartsWith('/'))
+            throw new InvalidOperationException("这是旧版 WSL 会话，可查看和导出记录。请新建研究以使用内置 Windows 引擎。");
+        var workspace = conversation.Workspace.Length > 0 ? conversation.Workspace : settings.Workspace;
+        if (!Path.IsPathFullyQualified(workspace)) throw new InvalidOperationException("请选择研究文件夹的完整 Windows 路径。");
+        process = Process.Start(BundledRuntime.BridgeStart()) ?? throw new IOException("无法启动内置研究引擎。");
+        // The bootstrap waits for config before it can spawn anything.
+        if (OperatingSystem.IsWindows()) job = new ProcessJob(process);
         drain = ReadAsync(process);
         await SendAsync(new
         {
-            repository = settings.Repository, workspace = conversation.Workspace.Length > 0 ? conversation.Workspace : settings.Workspace,
+            workspace,
             mode = settings.Mode, resume = conversation.SessionId, environment = env, probe
         });
     }
@@ -93,6 +83,7 @@ public sealed class BridgeProcess : IAsyncDisposable
         {
             try { await drain.WaitAsync(TimeSpan.FromSeconds(3)); } catch (TimeoutException) { }
         }
+        job?.Dispose(); job = null;
         process.Dispose(); process = null;
     }
 }

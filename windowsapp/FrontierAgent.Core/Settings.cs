@@ -15,9 +15,8 @@ public sealed class ModelGroup
 
 public sealed class Settings
 {
-    public string Distribution { get; set; } = "Ubuntu";
-    public string Repository { get; set; } = "~/FrontierAgent";
-    public string Workspace { get; set; } = "~/FA-Workspace";
+    public static string DefaultWorkspace => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "FA-Workspace");
+    public string Workspace { get; set; } = DefaultWorkspace;
     public string BrowserExecutable { get; set; } = "";
     public bool PreferEgo { get; set; } = true;
     public string CodexExecutable { get; set; } = "";
@@ -27,6 +26,12 @@ public sealed class Settings
     public string Model { get; set; } = "";
     public List<ModelGroup> Groups { get; set; } = [];
     [JsonIgnore] public ModelGroup? SelectedGroup => Groups.Find(g => g.Id == GroupId);
+
+    public void MigrateLegacyPaths()
+    {
+        if (!Path.IsPathFullyQualified(Workspace) || Workspace.StartsWith('/')) Workspace = DefaultWorkspace;
+        if (CodexExecutable.StartsWith('/') || CodexExecutable.StartsWith('~')) CodexExecutable = "";
+    }
 
     public Dictionary<string, string> EnvironmentOverlay()
     {

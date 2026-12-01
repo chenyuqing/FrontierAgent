@@ -6,7 +6,6 @@ import argparse
 import contextlib
 import email.message
 import email.utils
-import fcntl
 import hashlib
 import http.client
 import ipaddress
@@ -450,11 +449,33 @@ def _download_lock(root: Path) -> Iterator[None]:
     """
     lock_path = root / _LOCK_NAME
     with open(lock_path, "a+b") as lock:
-        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        if os.name == "nt":
+            import msvcrt
+            if lock.seek(0, os.SEEK_END) == 0:
+                lock.write(b"\0")
+                lock.flush()
+            lock.seek(0)
+            # LK_LOCK retries only ten times; use a bounded explicit wait.
+            deadline = time.monotonic() + 30
+            while True:
+                try:
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError("Download quota lock timed out") from None
+                    time.sleep(0.05)
+        else:
+            import fcntl
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
         try:
             yield
         finally:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+            if os.name == "nt":
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
 
 def _grow_reservation(
