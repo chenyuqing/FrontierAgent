@@ -16,10 +16,22 @@ c.Apply(Event("{\"t\":\"attempt\",\"attempt_id\":\"a\",\"discard\":true}"));
 Check(c.Entries.Count == 1, "discarded attempt not displayed");
 c.Apply(Event("{\"t\":\"llm_failure\",\"msg\":\"failure\"}")); c.Apply(Event("{\"t\":\"task_end\"}"));
 Check(c.Failed && !c.Running && c.LastRequest == "原问题", "retry original request");
+var cancelled = new Conversation(); cancelled.Begin("cancel"); cancelled.Apply(Event("""{"t":"task_end","cancelled":true}"""));
+Check(!cancelled.Running && cancelled.Progress == "已停止，可继续研究", "cancelled task is not shown as complete");
 c.Apply(Event("{\"t\":\"turn_text\",\"ai_text\":null,\"thinking\":null}"));
 Check(c.Entries.All(x => x.Text != "null"), "null never rendered");
 c.Apply(Event("{\"t\":\"final\",\"text\":\"# Report\\n\\nResult\"}"));
 Check(c.Report == "# Report\n\nResult", "report export keeps markdown");
+Check(new Conversation().ResearchMode("agent_team") == "agent_team", "new research uses selected mode");
+c.Apply(Event("""{"t":"hello","session_id":"fixture-session","mode":"agent_team"}"""));
+Check(c.ResearchMode("react") == "agent_team", "engine hello is authoritative for session mode");
+var restored = JsonSerializer.Deserialize<Conversation>(JsonSerializer.Serialize(c))!;
+Check(restored.ResearchMode("react") == "agent_team", "mode survives chat save and restore");
+foreach (var savedMode in new[] { "react", "agent_team" })
+{
+    var legacy = JsonSerializer.Deserialize<Conversation>($$"""{"SessionId":"20261201-120000+0800-{{savedMode}}-abcd"}""")!;
+    Check(legacy.ResearchMode(savedMode == "react" ? "agent_team" : "react") == savedMode, "old chat mode migration");
+}
 var row = RichText.Cells(@"| A\|B | `x|y` | $|x|$ |");
 Check(row.Length == 3 && row[0] == @"A\|B", "protected table pipes");
 var table = RichText.Parse("| A | B |\n| --- | ---: |\n| short |\n| a | b | extra |")[0];

@@ -13,6 +13,7 @@ public sealed class Conversation
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string SessionId { get; set; } = "";
+    public string Mode { get; set; } = "";
     public string Title { get; set; } = "新研究";
     public string Workspace { get; set; } = "";
     public string Distribution { get; set; } = "";
@@ -24,6 +25,15 @@ public sealed class Conversation
     [System.Text.Json.Serialization.JsonIgnore] public bool Running { get; set; }
     [System.Text.Json.Serialization.JsonIgnore] public string Progress { get; set; } = "就绪";
     public override string ToString() => Title;
+
+    public string ResearchMode(string fallback)
+    {
+        if (Mode is "react" or "agent_team") return Mode;
+        // Pre-review chat files did not store Mode. Standard engine session IDs
+        // include it; the next hello remains authoritative for resumed state.
+        var match = System.Text.RegularExpressions.Regex.Match(SessionId, @"-(react|agent_team)-[a-f0-9]{4}$");
+        return match.Success ? match.Groups[1].Value : fallback;
+    }
 
     public void Begin(string request)
     {
@@ -42,6 +52,7 @@ public sealed class Conversation
         {
             case "hello":
                 SessionId = e.Text("session_id");
+                if (e.Text("mode") is "react" or "agent_team") Mode = e.Text("mode");
                 Outputs = e.Text("host_outputs_dir");
                 if (Outputs.Length == 0) Outputs = e.Text("outputs_dir");
                 Progress = "研究引擎已连接";
@@ -49,7 +60,7 @@ public sealed class Conversation
             case "task_begin": Running = true; Progress = "正在研究…"; break;
             case "task_end":
                 Running = false;
-                Progress = Failed ? "任务失败，可切换模型后重试" : e.Flag("stopped") ? "已停止，可继续研究" : "本轮完成";
+                Progress = Failed ? "任务失败，可切换模型后重试" : e.Flag("stopped") || e.Flag("cancelled") ? "已停止，可继续研究" : "本轮完成";
                 break;
             case "delta":
                 var role = e.Text("channel") == "thinking" ? "thinking" : "assistant";

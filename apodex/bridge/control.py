@@ -30,6 +30,10 @@ from apodex.bridge.protocol import EventWriter
 #: How often to check whether our parent (the GUI) is still alive.
 _ORPHAN_POLL_S = 2.0
 
+# Prompts and browser results share this channel. JSON-escaped Chinese text can
+# exceed asyncio's 64 KiB default with only a few pages of pasted material.
+_MAX_COMMAND_BYTES = 16 * 1024 * 1024
+
 CommandHandler = Callable[[dict[str, Any]], Awaitable[None]]
 
 
@@ -64,7 +68,7 @@ class ControlChannel:
         read cannot wedge a worker thread and the reader dies with the loop.
         """
         loop = asyncio.get_running_loop()
-        reader = asyncio.StreamReader()
+        reader = asyncio.StreamReader(limit=_MAX_COMMAND_BYTES)
         if os.name == "nt":
             # Windows anonymous stdin pipes cannot be registered with IOCP.
             # Bootstrap and pump both use raw fd reads: no prefetched commands
@@ -100,7 +104,6 @@ class ControlChannel:
 
     async def run(self) -> None:
         """Read and dispatch until EOF, ``shutdown``, or an orphaned parent."""
-        self._orphan_task = asyncio.create_task(self._watch_parent())
         try:
             reader = await self._stdin_reader()
         except Exception as exc:
@@ -108,20 +111,47 @@ class ControlChannel:
             self._shutdown.set()
             return
 
+        self._orphan_task = asyncio.create_task(self._watch_parent())
+        reading = asyncio.create_task(self._read_commands(reader))
+        shutdown = asyncio.create_task(self._shutdown.wait())
         try:
-            while not self._shutdown.is_set():
-                line = await reader.readline()
-                if not line:  # EOF — the GUI closed the pipe
-                    self.w.emit("note", {"msg": "control channel closed"})
-                    self._shutdown.set()
-                    break
-                await self._dispatch(line)
+            done, _ = await asyncio.wait((reading, shutdown), return_when=asyncio.FIRST_COMPLETED)
+            if reading in done:
+                await reading
         finally:
+            self._shutdown.set()
+            for task in (reading, shutdown):
+                task.cancel()
+            await asyncio.gather(reading, shutdown, return_exceptions=True)
             if self._orphan_task is not None:
                 self._orphan_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await self._orphan_task
                 self._orphan_task = None
+
+    async def _read_commands(self, reader: asyncio.StreamReader) -> None:
+        discarding = False
+        while not self._shutdown.is_set():
+            try:
+                line = await reader.readuntil(b"\n")
+            except asyncio.LimitOverrunError as exc:
+                # Drop the ENTIRE oversized frame, including fragments that
+                # happen to be valid JSON, before accepting another command.
+                await reader.readexactly(exc.consumed)
+                if not discarding:
+                    self.w.emit("error", {"msg": f"command exceeds {_MAX_COMMAND_BYTES} bytes"})
+                discarding = True
+                continue
+            except asyncio.IncompleteReadError as exc:
+                line = exc.partial
+                if not line:
+                    self.w.emit("note", {"msg": "control channel closed"})
+                    self._shutdown.set()
+                    return
+            if discarding:
+                discarding = False
+                continue
+            await self._dispatch(line)
 
     async def _dispatch(self, raw: bytes) -> None:
         """Decode and route one line. Malformed input is reported, not fatal."""

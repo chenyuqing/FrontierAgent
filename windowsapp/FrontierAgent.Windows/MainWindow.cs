@@ -24,10 +24,11 @@ internal sealed class MainWindow : Window
     private readonly ScrollViewer scroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     private readonly TextBox draft = new() { AcceptsReturn = true, MinHeight = 70, MaxHeight = 180, TextWrapping = TextWrapping.Wrap, Padding = new Thickness(12), VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     private readonly ComboBox models = new() { MinWidth = 180, MaxWidth = 390, Padding = new Thickness(8) };
+    private readonly ComboBox mode = new() { ItemsSource = new[] { "深度研究", "团队研究" }, Margin = new Thickness(8, 0, 8, 0), Padding = new Thickness(8) };
     private readonly TextBlock status = Label("准备开始研究");
     private readonly Button send, retry, stop;
     private readonly DispatcherTimer timer;
-    private bool dirty, changing, closing;
+    private bool dirty, changing, closing, updatingMode, navigating;
     private readonly Dictionary<Entry, (string Text, FrameworkElement View)> entryViews = [];
     private TaskCompletionSource<bool>? ready;
     private string lastDiagnostic = "";
@@ -47,8 +48,12 @@ internal sealed class MainWindow : Window
         var main = new DockPanel(); layout.Children.Add(main);
         var top = new WrapPanel { Margin = new Thickness(0, 0, 0, 12) }; DockPanel.SetDock(top, Dock.Top); main.Children.Add(top);
         top.Children.Add(models); models.SelectionChanged += (_, _) => { if (models.SelectedItem is ModelChoice c) { settings.GroupId = c.GroupId; settings.Model = c.Model; Store.SaveSettings(settings); } };
-        var mode = new ComboBox { ItemsSource = new[] { "深度研究", "团队研究" }, SelectedIndex = settings.Mode == "agent_team" ? 1 : 0, Margin = new Thickness(8, 0, 8, 0), Padding = new Thickness(8) };
-        mode.SelectionChanged += (_, _) => settings.Mode = mode.SelectedIndex == 1 ? "agent_team" : "react"; top.Children.Add(mode);
+        mode.SelectionChanged += (_, _) =>
+        {
+            if (updatingMode || current.Running || current.SessionId.Length > 0) return;
+            current.Mode = settings.Mode = mode.SelectedIndex == 1 ? "agent_team" : "react";
+            Store.SaveSettings(settings);
+        }; top.Children.Add(mode);
         var efforts = new[] { "low", "medium", "high", "xhigh" }; var effort = new ComboBox { ItemsSource = new[] { "低", "中", "高", "极高" }, SelectedIndex = Math.Max(0, Array.IndexOf(efforts, settings.Effort)), Padding = new Thickness(8) };
         effort.SelectionChanged += (_, _) => settings.Effort = efforts[effort.SelectedIndex]; top.Children.Add(effort);
         var bottom = new StackPanel(); DockPanel.SetDock(bottom, Dock.Bottom); main.Children.Add(bottom);
@@ -77,13 +82,19 @@ internal sealed class MainWindow : Window
     }
     private async Task NewAsync()
     {
+        if (navigating || closing) return;
         if (current.Running) { MessageBox.Show(this, "请先停止当前研究。", "FA"); return; }
-        await DisconnectAsync(); current = new(); draft.Text = ""; RefreshHistory(); Render();
+        navigating = true; Render();
+        try { await DisconnectAsync(); current = new(); draft.Text = ""; }
+        finally { navigating = false; RefreshHistory(); Render(); }
     }
     private async Task SelectAsync(Conversation c)
     {
+        if (navigating || closing) { RefreshHistory(); return; }
         if (current.Running) { RefreshHistory(); MessageBox.Show(this, "请先停止当前研究。", "FA"); return; }
-        await DisconnectAsync(); current = c; Render();
+        navigating = true; Render();
+        try { await DisconnectAsync(); current = c; }
+        finally { navigating = false; RefreshHistory(); Render(); }
     }
     private async Task DisconnectAsync()
     {
@@ -91,7 +102,7 @@ internal sealed class MainWindow : Window
     }
     private async Task ConnectAsync()
     {
-        var desired = JsonSerializer.Serialize(new { settings.GroupId, settings.Model, settings.Mode, settings.Effort, settings.Workspace, settings.CodexExecutable, settings.PreferEgo, settings.BrowserExecutable, group = settings.SelectedGroup });
+        var desired = JsonSerializer.Serialize(new { settings.GroupId, settings.Model, mode = current.ResearchMode(settings.Mode), settings.Effort, current.Workspace, settings.CodexExecutable, settings.PreferEgo, settings.BrowserExecutable, group = settings.SelectedGroup });
         if (bridge is { Alive: true } && signature == desired) return;
         await DisconnectAsync(); signature = desired;
         var client = new BridgeProcess(); bridge = client; browser.Executable = settings.BrowserExecutable; ready = new(); lastDiagnostic = "";
@@ -108,7 +119,7 @@ internal sealed class MainWindow : Window
     }
     private async Task SendAsync(bool isRetry)
     {
-        if (current.Running) return;
+        if (current.Running || navigating || closing) return;
         var text = isRetry ? current.LastRequest : draft.Text.Trim(); if (text.Length == 0) return;
         try
         {
@@ -135,7 +146,20 @@ internal sealed class MainWindow : Window
         {
             int.TryParse(e.Text("timeout_s"), out var timeout);
             var output = await browser.InvokeAsync(e.Text("id"), e.Text("action"), e.Text("script"), timeout);
-            if (source == bridge && source.Alive) await source.SendAsync(new { t = "browser_response", id = e.Text("id"), output });
+            if (source == bridge && source.Alive)
+            {
+                try { await source.SendAsync(new { t = "browser_response", id = e.Text("id"), output }); }
+                catch (IOException)
+                {
+                    // In particular, a huge browser result must resolve the
+                    // pending tool instead of escaping this async UI callback.
+                    if (source == bridge && source.Alive)
+                    {
+                        try { await source.SendAsync(new { t = "browser_response", id = e.Text("id"), output = "ego-browser response could not be delivered; request a smaller result." }); }
+                        catch (IOException) { }
+                    }
+                }
+            }
             return;
         }
         if (type == "browser_cancel") { browser.Cancel(e.Text("id")); return; }
@@ -158,7 +182,7 @@ internal sealed class MainWindow : Window
     {
         dirty = false; bool atEnd = scroll.VerticalOffset >= scroll.ScrollableHeight - 40;
         messages.Children.Clear();
-        if (current.Entries.Count == 0) { messages.Children.Add(Label("从一个值得研究的问题开始", 28)); messages.Children.Add(Label("FA 会拆解问题、检索来源、调用工具并整理报告。\n首次使用请在设置中检查 WSL 研究环境并添加模型。")); }
+        if (current.Entries.Count == 0) { messages.Children.Add(Label("从一个值得研究的问题开始", 28)); messages.Children.Add(Label("FA 会拆解问题、检索来源、调用工具并整理报告。\n首次使用请在设置中检查内置研究环境并添加模型。")); }
         foreach (var entry in current.Entries)
         {
             if (entry.Text.Length == 0) continue;
@@ -178,7 +202,13 @@ internal sealed class MainWindow : Window
         }
         foreach (var stale in entryViews.Keys.Where(e => !current.Entries.Contains(e)).ToArray()) entryViews.Remove(stale);
         status.Text = current.Progress; retry.Visibility = current.Failed && current.LastRequest.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        send.IsEnabled = !current.Running; retry.IsEnabled = !current.Running; stop.IsEnabled = current.Running;
+        send.IsEnabled = !current.Running && !navigating; retry.IsEnabled = send.IsEnabled; stop.IsEnabled = current.Running;
+        history.IsEnabled = !navigating;
+        updatingMode = true;
+        mode.SelectedIndex = current.ResearchMode(settings.Mode) == "agent_team" ? 1 : 0;
+        updatingMode = false;
+        mode.IsEnabled = !current.Running && !navigating && current.SessionId.Length == 0;
+        mode.ToolTip = current.SessionId.Length > 0 ? "当前会话保留原研究模式；切换模式请新建研究。" : "选择本次研究的模式";
         if (atEnd) scroll.ScrollToEnd();
     }
     private void Export()
@@ -198,6 +228,7 @@ internal sealed class MainWindow : Window
     private async void OnClosing(object? sender, CancelEventArgs e)
     {
         if (closing) return;
+        if (navigating) { e.Cancel = true; return; }
         if (current.Running)
         {
             e.Cancel = true; WindowState = WindowState.Minimized;

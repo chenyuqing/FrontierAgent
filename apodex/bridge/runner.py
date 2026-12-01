@@ -177,17 +177,18 @@ class BridgeRunner:
 
     async def _run_task(self, text: str) -> None:
         self.w.emit("task_begin", {"text": text})
+        cancelled = False
         try:
             await self.session.run_task(text)
         except asyncio.CancelledError:
-            self.w.emit("task_end", {"cancelled": True})
+            cancelled = True
             raise
         except Exception as exc:
             self.w.emit("error", {"msg": f"task failed: {exc}"})
         finally:
             with contextlib.suppress(Exception):
                 self.sink.emit_usage()
-            self.w.emit("task_end", {"stopped": self.stop.requested})
+            self.w.emit("task_end", {"stopped": self.stop.requested, "cancelled": cancelled})
 
     async def _await_current_task(self) -> None:
         """Let an in-flight task finish landing, then drop the reference."""

@@ -6,6 +6,7 @@ namespace FrontierAgent.Core;
 
 public sealed class BridgeProcess : IAsyncDisposable
 {
+    private const int MaxCommandBytes = 16 * 1024 * 1024;
     private readonly SemaphoreSlim writeLock = new(1);
     private Process? process;
     private ProcessJob? job;
@@ -32,17 +33,20 @@ public sealed class BridgeProcess : IAsyncDisposable
         await SendAsync(new
         {
             workspace,
-            mode = settings.Mode, resume = conversation.SessionId, environment = env, probe
+            mode = conversation.ResearchMode(settings.Mode), resume = conversation.SessionId, environment = env, probe
         });
     }
 
     public async Task SendAsync(object command)
     {
+        var json = JsonSerializer.Serialize(command);
+        if (Encoding.UTF8.GetByteCount(json) + 1 > MaxCommandBytes)
+            throw new IOException("发送内容过大，请缩短输入或将资料保存为研究文件夹中的文件。");
         await writeLock.WaitAsync();
         try
         {
             if (process is null || process.HasExited) throw new IOException("研究引擎未连接。");
-            await process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(command));
+            await process.StandardInput.WriteLineAsync(json);
             await process.StandardInput.FlushAsync();
         }
         finally { writeLock.Release(); }

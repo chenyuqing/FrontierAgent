@@ -576,6 +576,9 @@ async def _amain(argv: list[str] | None = None) -> int:
         )
         # Engine logs go to the per-session file, never to the event stream.
         _route_engine_logs(runner.sink, session.session_id)
+        # The GUI saves the ID from hello immediately. Make it resumable even
+        # if startup is interrupted before the first completed model turn.
+        await asyncio.to_thread(session._persist)
         if resumed_state is not None:
             writer.emit(
                 "resumed",

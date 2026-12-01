@@ -304,6 +304,54 @@ async def test_control_survives_a_throwing_handler() -> None:
     assert "handler bug" in writer.first("error")["msg"]
 
 
+@pytest.mark.parametrize("partial_eof", [False, True])
+async def test_control_discards_oversized_frame_then_recovers(monkeypatch, partial_eof) -> None:
+    writer = RecordingWriter()
+    channel = ControlChannel(writer)
+    reader = asyncio.StreamReader(limit=128)
+    seen = []
+
+    async def stdin():
+        return reader
+
+    async def ping(command):
+        seen.append(command["echo"])
+
+    monkeypatch.setattr(channel, "_stdin_reader", stdin)
+    channel.on("ping", ping)
+    task = asyncio.create_task(channel.run())
+    # Force multiple overrun fragments. A valid-looking suffix still belongs
+    # to the rejected frame and must never execute as its own command.
+    for _ in range(3):
+        reader.feed_data(b"x" * 200)
+        await asyncio.sleep(0)
+    reader.feed_data(b'{"t":"ping","echo":"discarded"}')
+    if not partial_eof:
+        reader.feed_data(b'\n{"t":"ping","echo":"next"}\n')
+    reader.feed_eof()
+    await asyncio.wait_for(task, timeout=1)
+    assert seen == ([] if partial_eof else ["next"])
+    assert writer.types().count("error") == 1
+    assert channel.shutting_down
+
+
+async def test_control_shutdown_wakes_idle_pipe(monkeypatch) -> None:
+    channel = ControlChannel(RecordingWriter())
+    reader = asyncio.StreamReader()
+    started = asyncio.Event()
+
+    async def stdin():
+        started.set()
+        return reader
+
+    monkeypatch.setattr(channel, "_stdin_reader", stdin)
+    task = asyncio.create_task(channel.run())
+    await started.wait()
+    channel.request_shutdown()
+    await asyncio.wait_for(task, timeout=1)
+    assert channel._orphan_task is None
+
+
 # ── runner wiring ────────────────────────────────────────────────────────
 def _session(tmp_path) -> SimpleNamespace:
     return SimpleNamespace(
@@ -422,4 +470,6 @@ async def test_parent_shutdown_cancels_task_waiting_for_approval(tmp_path) -> No
     await asyncio.wait_for(bridge.serve("fixture"), timeout=1)
     assert cancelled.is_set()
     assert approver.pending_count == 0
+    ends = [e for e in writer.events if e['t'] == 'task_end']
+    assert len(ends) == 1 and ends[0]['cancelled']
     assert writer.types()[-1] == "exit"
