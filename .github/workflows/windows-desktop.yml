@@ -51,7 +51,7 @@ jobs:
         shell: pwsh
         run: |
           $process = Start-Process windowsapp/dist/app/FrontierAgent.exe -ArgumentList '--render-check', "$PWD/windowsapp/artifacts" -Wait -PassThru
-          if ($process.ExitCode -ne 0) { throw "Native rendering checks failed: $($process.ExitCode)" }
+          if ($process.ExitCode -ne 0) { Get-Content windowsapp/artifacts/render-error.txt -ErrorAction SilentlyContinue; throw "Native rendering checks failed: $($process.ExitCode)" }
           if (-not (Test-Path windowsapp/artifacts/result.txt)) { throw 'Missing render check result' }
           Get-Content windowsapp/artifacts/result.txt
       - name: Assemble portable archive
@@ -78,7 +78,7 @@ jobs:
           $setup = Start-Process windowsapp/dist/FrontierAgent-windows-0.2.0-x64-Setup.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$installDir`"" -Wait -PassThru
           if ($setup.ExitCode -ne 0) { throw "Install failed: $($setup.ExitCode)" }
           $check = Start-Process (Join-Path $installDir 'FrontierAgent.exe') -ArgumentList '--render-check', "$PWD/windowsapp/artifacts/installed" -Wait -PassThru
-          if ($check.ExitCode -ne 0 -or -not (Test-Path windowsapp/artifacts/installed/result.txt)) { throw 'Installed app failed to render' }
+          if ($check.ExitCode -ne 0 -or -not (Test-Path windowsapp/artifacts/installed/result.txt)) { Get-Content windowsapp/artifacts/installed/render-error.txt -ErrorAction SilentlyContinue; throw 'Installed app failed to render' }
           $runtime = Start-Process (Join-Path $installDir 'FrontierAgent.exe') -ArgumentList '--runtime-check', "$PWD/windowsapp/artifacts/installed-runtime" -Wait -PassThru
           if ($runtime.ExitCode -ne 0) { Get-Content windowsapp/artifacts/installed-runtime/runtime-error.txt; throw 'Installed bundled engine failed' }
           $uninstall = Start-Process (Join-Path $installDir 'unins000.exe') -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
