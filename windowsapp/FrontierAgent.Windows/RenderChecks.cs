@@ -93,6 +93,10 @@ internal static class RenderChecks
     {
         var previousRoot = Store.Root;
         var previousShutdown = Application.Current.ShutdownMode;
+        var previousContext = SynchronizationContext.Current;
+        // This check drives the dispatcher directly instead of Application.Run.
+        // Install the same context before async button handlers capture it.
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
         Application.Current.ShutdownMode = ShutdownMode.OnExplicitShutdown;
         MainWindow? window = null;
         try
@@ -126,6 +130,7 @@ internal static class RenderChecks
             if (window is { IsVisible: true }) window.Close();
             Store.Root = previousRoot;
             Application.Current.ShutdownMode = previousShutdown;
+            SynchronizationContext.SetSynchronizationContext(previousContext);
         }
     }
 }
