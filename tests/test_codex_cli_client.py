@@ -244,6 +244,15 @@ async def test_model_switch_moves_transport_and_effort_and_rolls_back_on_failure
 
     monkeypatch.setattr("dotenv.load_dotenv", lambda *args, **kwargs: None)
     monkeypatch.setattr(profiles, "_CACHE", {})
+    # TerminalSession publishes its run paths process-wide. Register the prior
+    # values so this transport test cannot redirect later sandbox-path tests.
+    for name in (
+        "FRONTIER_AGENT_INPUTS_DIR", "FRONTIER_AGENT_OUTPUTS_DIR",
+        "FRONTIER_AGENT_WORKSPACE_DIR", "FRONTIER_AGENT_PROJECT_DIR",
+        "APODEX_HOST_OUTPUTS_DIR", "APODEX_HOST_WORKSPACE_DIR",
+        "CODING_WORKSPACE_ROOT", "E2B_API_KEY",
+    ):
+        monkeypatch.setenv(name, os.environ.get(name, ""))
     for name in list(os.environ):
         if name.startswith("OPENAI_"):
             monkeypatch.delenv(name)
