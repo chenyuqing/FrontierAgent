@@ -11,6 +11,13 @@
 
 ## 2026-12-01
 
+### Windows 0.2.0 预览版发布
+
+发布 `windows-v0.2.0`，标签指向已通过完整 Windows CI 的 `c48c882`。附件包括原始 EXE、
+便携 ZIP、校验清单，以及 MinGit 51 个组件对应的 49 份上游源码归档与源码校验清单。
+GitHub 远端大小和 SHA-256 均已核对。标记为预览版，保留未签名、实体设备和线上推理尚未验收的说明。
+发布地址及完整校验记录见 [Windows 0.2.0](docs/releases/windows-v0.2.0-preview.md)。
+
 ### Windows 0.2.0：内置 FA、Python 与官方 Codex
 
 Windows 原生 WPF 直接启动应用内 Python 3.12.10 和已安装的 FA wheel，移除 WSL 启动依赖。

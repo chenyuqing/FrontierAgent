@@ -1,7 +1,9 @@
 # Windows 0.2.0 内置运行时预览
 
 验收日期：2026-12-01。安装包源码提交：`c48c8828e1d3d6dc723234822db631b2d132d2a5`。
-分支：`codex/windows-bundled-runtime`。本次交付来自 CI，尚未创建公开 Release 或合并主分支。
+分支：`codex/windows-bundled-runtime`。已于 2026-12-01 发布
+[windows-v0.2.0 预览版 Release](https://github.com/chenyuqing/FrontierAgent/releases/tag/windows-v0.2.0)，
+标签指向上述已验收构建提交；未合并主分支。
 
 ## 使用
 
@@ -19,6 +21,11 @@ ego lite 浏览器仍需单独安装；模型服务需要网络和用户自己�
 | --- | ---: | --- |
 | `FrontierAgent-windows-0.2.0-x64-Setup.exe` | 257975921 | `9853be7136158b990ef8b1a365f7c25e880e03b953fc06e126e5f97f18abeab1` |
 | `FrontierAgent-windows-0.2.0-x64.zip` | 419270779 | `6862647444e1a281f3a6be01a2fe7ea6f48c34323f0177475e69da1e7d0370c3` |
+| `FrontierAgent-windows-0.2.0-mingit-sources.zip` | 684199201 | `faaaf08d006c613ad9766b237ddc77d314b52dc2b9fe2c4fac9fc1cc19d29fcd` |
+
+Release 同时提供安装包校验清单和源码附件校验清单。源码附件包含 MinGit 版本清单中的
+51 个组件所对应的 49 份上游源码归档，保留 PKGBUILD、补丁和来源/哈希映射；运行 FA 无需下载。
+发布后核对 GitHub 的五个附件状态、大小和 SHA-256，均与本地一致。
 
 [Windows CI 46571816767](https://github.com/chenyuqing/FrontierAgent/actions/runs/46571816767)
 全部成功，产物名 `windows-native-x64`。本地下载后重新校验两个文件的 SHA-256、源码提交标记
