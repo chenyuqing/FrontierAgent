@@ -39,9 +39,12 @@ jobs:
           $env:FRONTIER_AGENT_BASH_BIN = "$runtime/git/usr/bin/bash.exe"
           $env:OPENAI_API_KEY = 'must-not-reach-tools'
           $script = (Resolve-Path windowsapp/Scripts/check_runtime.py).Path
+          $inference = (Resolve-Path windowsapp/Scripts/check_inference.py).Path
           Set-Location $env:RUNNER_TEMP
           & "$runtime/python/python.exe" -s $script
           if ($LASTEXITCODE -ne 0) { throw 'Embedded tool runtime failed' }
+          & "$runtime/python/python.exe" -s $inference --app-dir $app
+          if ($LASTEXITCODE -ne 0) { throw 'Embedded inference failed' }
           $process = Start-Process "$app/FrontierAgent.exe" -ArgumentList '--runtime-check', "$app/../../artifacts/runtime" -Wait -PassThru
           if ($process.ExitCode -ne 0) { Get-Content "$app/../../artifacts/runtime/runtime-error.txt"; throw 'Native bridge check failed' }
       - name: Native math, three layout sizes, encrypted settings

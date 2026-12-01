@@ -60,9 +60,10 @@ async def main() -> None:
                                           input=reader_src(), timeout=45)
             assert result.exit_code == 0 and sentinel in result.stdout, result
         # Capture is bounded before buffering; a tail marker must survive.
-        os.environ["SANDBOX_OUTPUT_CAP_KB"] = "8"
+        from frontier_agent.infra.config import get_config
+        get_config().sandbox_output_cap_kb = 8
         result = sandbox.commands.run("python3 -c \"print('x'*1000000);print('END_MARKER')\"", timeout=10)
-        assert len(result.stdout) < 10000 and "END_MARKER" in result.stdout
+        assert len(result.stdout) < 10000 and "END_MARKER" in result.stdout, (result.exit_code, len(result.stdout), result.stderr)
         # A timeout must reap grandchildren, including those that inherit pipes.
         marker = scratch / "orphan.txt"
         payload = "import time,pathlib;time.sleep(3);pathlib.Path(" + repr(str(marker)) + ").write_text('leaked')"
