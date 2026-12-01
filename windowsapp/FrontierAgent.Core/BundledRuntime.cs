@@ -16,14 +16,14 @@ public static class BundledRuntime
         return path;
     }
 
-    public static ProcessStartInfo StartInfo(string executable)
+    public static ProcessStartInfo StartInfo(string executable, bool interactive = false)
     {
         var start = new ProcessStartInfo(executable)
         {
-            UseShellExecute = false, CreateNoWindow = true,
-            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
-            StandardInputEncoding = new UTF8Encoding(false),
-            StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
+            UseShellExecute = false, CreateNoWindow = !interactive,
+            RedirectStandardInput = !interactive, RedirectStandardOutput = !interactive, RedirectStandardError = !interactive,
+            StandardInputEncoding = interactive ? null : new UTF8Encoding(false),
+            StandardOutputEncoding = interactive ? null : Encoding.UTF8, StandardErrorEncoding = interactive ? null : Encoding.UTF8,
             WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
         };
         // GUI model credentials are sent over stdin. Ambient Python configuration
@@ -62,9 +62,7 @@ public static class BundledRuntime
 
     public static void Login(string configured)
     {
-        var start = StartInfo(Codex(configured));
-        start.CreateNoWindow = false;
-        start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = false;
+        var start = StartInfo(Codex(configured), interactive: true);
         start.ArgumentList.Add("login");
         start.ArgumentList.Add("--device-auth");
         Process.Start(start)?.Dispose();

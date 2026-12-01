@@ -1,4 +1,5 @@
 using FrontierAgent.Core;
+using System.Diagnostics;
 using System.Text.Json;
 
 int count = 0;
@@ -39,6 +40,17 @@ var start = BundledRuntime.StartInfo(Path.GetFullPath("space & 中文/python.exe
 Check(start.FileName.EndsWith("python.exe") && !start.Arguments.Contains("fixture-key"), "native launch, no key in argv");
 Check(start.Environment["FRONTIER_AGENT_CODEX_BIN"]!.EndsWith("codex.exe"), "bundled Codex path");
 Check(start.Environment["PYTHONHOME"]!.StartsWith(BundledRuntime.Root), "private Python environment");
+// Login inherits console streams. Process.Start rejects encoding overrides
+// unless those streams are redirected, so exercise a real interactive launch.
+var loginStart = BundledRuntime.StartInfo(OperatingSystem.IsWindows()
+    ? Path.Combine(Environment.SystemDirectory, "cmd.exe") : "/bin/sh", interactive: true);
+loginStart.ArgumentList.Add(OperatingSystem.IsWindows() ? "/c" : "-c");
+loginStart.ArgumentList.Add("exit 0");
+using (var loginChild = Process.Start(loginStart) ?? throw new Exception("login console did not start"))
+{
+    await loginChild.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+    Check(loginChild.ExitCode == 0, "actual interactive login process launch");
+}
 var oldSettings = JsonSerializer.Deserialize<Settings>("""{"Distribution":"Ubuntu","Repository":"~/FrontierAgent","Workspace":"~/FA-Workspace","CodexExecutable":"/usr/bin/codex"}""")!;
 oldSettings.MigrateLegacyPaths();
 Check(oldSettings.Workspace == Settings.DefaultWorkspace && oldSettings.CodexExecutable == "", "legacy settings migrate without altering model groups");
