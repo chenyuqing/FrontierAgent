@@ -2,6 +2,10 @@ import XCTest
 
 @MainActor
 final class FrontierUITests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        XCUIDevice.shared.orientation = .portrait
+    }
     private func launch(demo: Bool = false, largeText: Bool = false, runtime: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -11,6 +15,65 @@ final class FrontierUITests: XCTestCase {
         if largeText { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launch(); return app
     }
+    func testStreamingDraftAndIndependentSource() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing", "--ui-stream-demo", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "已收到第一段流式回答")).firstMatch.waitForExistence(timeout: 15))
+        let input = app.descendants(matching: .any)["researchInput"].firstMatch
+        input.tap(); input.typeText("next draft")
+        let source = app.links["核对来源"]
+        XCTAssertTrue(source.exists); source.tap()
+        XCTAssertTrue(app.buttons["closeSourceReader"].waitForExistence(timeout: 10))
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            XCTAssertTrue(input.isHittable)
+            XCTAssertTrue(app.buttons["停止研究"].isHittable)
+            XCTAssertLessThanOrEqual(input.frame.maxX, app.buttons["closeSourceReader"].frame.minX)
+        }
+        attach(app, "independent-source-while-streaming")
+        app.buttons["closeSourceReader"].tap()
+        XCTAssertTrue(app.buttons["停止研究"].exists)
+        XCTAssertEqual(input.value as? String, "next draft")
+        app.buttons["停止研究"].tap()
+        XCTAssertTrue(app.buttons["retryRequest"].waitForExistence(timeout: 10))
+        XCTAssertEqual(input.value as? String, "next draft")
+        attach(app, "streaming-cancel-preserves-draft")
+    }
+
+    func testSearchOlderHistory() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing", "--ui-history-demo", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        app.buttons["研究历史"].tap()
+        let search = app.searchFields.firstMatch
+        if !search.isHittable {
+            let reveal = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@ OR label CONTAINS %@", "search", "搜索")).firstMatch
+            if reveal.isHittable { reveal.tap() }
+        }
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap(); search.typeText("History-101")
+        let oldest = app.staticTexts["History-101"].firstMatch
+        XCTAssertTrue(oldest.waitForExistence(timeout: 5))
+        let filter = app.segmentedControls.firstMatch
+        filter.buttons["完成"].tap()
+        XCTAssertTrue(app.staticTexts["没有匹配的记录"].waitForExistence(timeout: 4))
+        filter.buttons["草稿"].tap()
+        XCTAssertTrue(oldest.waitForExistence(timeout: 4))
+        oldest.press(forDuration: 1)
+        app.buttons["重命名"].tap()
+        let title = app.alerts.textFields.firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        title.tap(); title.typeText(" changed")
+        app.alerts.buttons["保存"].tap()
+        let renamed = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "History-101", "changed")).firstMatch
+        XCTAssertTrue(renamed.waitForExistence(timeout: 5))
+        renamed.tap()
+        XCTAssertFalse(app.buttons["closeHistory"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["researchInput"].firstMatch.exists)
+    }
+
     func testWelcomeAndSettings() {
         let app = launch()
         let input = app.descendants(matching: .any)["researchInput"].firstMatch
@@ -22,9 +85,11 @@ final class FrontierUITests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "editGroup-")).firstMatch.tap()
         XCTAssertTrue(app.textFields["endpointInput"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.textFields["modelInput"].exists)
-        XCTAssertTrue(app.buttons["testConnection"].exists)
         XCTAssertTrue(app.buttons["modelTransport"].exists || app.descendants(matching: .any)["modelTransport"].exists)
         XCTAssertTrue(app.buttons["fetchModels"].exists)
+        let test = app.buttons["testConnection"]
+        for _ in 0..<4 where !test.exists { app.swipeUp() }
+        XCTAssertTrue(test.exists)
         app.buttons["取消"].tap()
         app.buttons["关闭"].tap()
         XCTAssertTrue(input.isHittable)
@@ -41,8 +106,9 @@ final class FrontierUITests: XCTestCase {
         if bottom.exists { bottom.tap() }
         XCTAssertTrue(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: bottom)], timeout: 4) == .completed)
         XCTAssertFalse(app.buttons["messageAnchor-12"].exists)
-        scroll.swipeDown(velocity: .slow)
-        XCTAssertTrue(bottom.exists)
+        let middle = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.3))
+        middle.press(forDuration: 0.08, thenDragTo: scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.65)))
+        XCTAssertTrue(bottom.waitForExistence(timeout: 3), "After scrolling up, show a return button: \(scroll.value ?? "") \(scroll.frame)")
         let anchor = app.buttons["messageAnchor-11"]
         XCTAssertTrue(anchor.exists)
         anchor.tap()
@@ -132,7 +198,7 @@ final class FrontierUITests: XCTestCase {
         app.alerts.buttons["confirmDeleteSession"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["还没有研究记录"].waitForExistence(timeout: 3))
         attach(app, "conversation-deleted")
-        app.buttons["完成"].tap()
+        app.buttons["closeHistory"].tap()
         XCTAssertEqual(app.scrollViews["conversationScroll"].value as? String, "当前第 0 轮")
         history.tap()
         XCTAssertFalse(app.staticTexts["如何判断一份研究是否可靠？"].exists, "Deleted session must not reappear on save")
@@ -269,7 +335,9 @@ final class FrontierUITests: XCTestCase {
     func testReportEvidenceAndFiles() {
         let app = launch(demo: true)
         let evidence = app.buttons["查看证据"]
-        XCTAssertTrue(evidence.waitForExistence(timeout: 10)); evidence.tap()
+        let conversation = app.scrollViews["conversationScroll"]
+        for _ in 0..<6 where !evidence.isHittable { conversation.swipeDown() }
+        XCTAssertTrue(evidence.isHittable); evidence.tap()
         XCTAssertTrue(app.navigationBars["证据与来源"].exists)
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "如何核对来源")).firstMatch.exists)
         app.buttons["完成"].firstMatch.tap()
@@ -293,10 +361,17 @@ final class FrontierUITests: XCTestCase {
         let app = launch(largeText: true)
         XCTAssertTrue(app.buttons["sendResearch"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["sendResearch"].isHittable)
+        defer { XCUIDevice.shared.orientation = .portrait }
         XCUIDevice.shared.orientation = .landscapeLeft
-        XCTAssertTrue(app.buttons["sendResearch"].isHittable)
+        let send = app.buttons["sendResearch"]
+        let visible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in send.isHittable }, object: send)
+        let result = XCTWaiter.wait(for: [visible], timeout: 5)
+        if result != .completed {
+            attach(app, "large-text-landscape-diagnostic")
+            print("LANDSCAPE_HIERARCHY " + app.debugDescription)
+        }
+        XCTAssertEqual(result, .completed)
         attach(app, "large-text-landscape")
-        XCUIDevice.shared.orientation = .portrait
     }
     func testActualEmbeddedCodexRunsOffline() {
         let app = launch(runtime: true)

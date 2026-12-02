@@ -12,8 +12,15 @@ struct FrontierApp: App {
         let testing = args.contains("--ui-testing")
         let retryDemo = testing && args.contains("--ui-retry-demo")
         let backgroundDemo = testing && args.contains("--ui-background-demo")
-        let fixture: (any ModelServing)? = backgroundDemo ? BackgroundUIFixture() : retryDemo ? RetryUIFixture() : nil
+        let streamDemo = testing && args.contains("--ui-stream-demo")
+        let fixture: (any ModelServing)? = streamDemo ? StreamingUIFixture() : backgroundDemo ? BackgroundUIFixture() : retryDemo ? RetryUIFixture() : nil
         model = AppModel(isolated: testing, demo: testing && args.contains("--ui-demo"), modelOverride: fixture)
+        if testing && args.contains("--ui-history-demo") {
+            for index in 1...23 {
+                model.session.title = "History-\(100 + index)"
+                model.newSession()
+            }
+        }
         if testing && args.contains("--ui-navigation-demo") {
             model.session.mode = .chat
             for index in 1...12 {
@@ -59,6 +66,12 @@ struct FrontierApp: App {
                 }
             } catch { model.notice = safeError(error) }
         }
+        if streamDemo {
+            var group = model.configuration.chat; group.name = "流式验收"; group.connection.model = "fixture-stream"
+            try? model.saveGroup(group, key: "fixture-key", activate: true)
+            model.session.mode = .chat
+            model.send("离线流式验收")
+        }
         if retryDemo {
             var first = model.configuration.chat; first.name = "测试模型 A"; first.connection.model = "fixture-a"; first.models = ["fixture-a", "fixture-hidden-from-home"]
             var second = ModelGroup(name: "测试模型 B", kind: .chat); second.connection.model = "fixture-b"; second.models = ["fixture-b", "fixture-hidden-from-home"]
@@ -81,7 +94,7 @@ struct FrontierApp: App {
                     let args = ProcessInfo.processInfo.arguments
                     if args.contains("--ui-testing") && args.contains("--ui-browser-demo") {
                         let paragraphs = (1...40).map { "<p>网页段落 \($0)：滑动后仍然可以阅读原始资料，核对来源与结论。</p>" }.joined()
-                        model.browser.view.loadHTMLString("""
+                        model.readingBrowser.view.loadHTMLString("""
                         <!doctype html><html lang="zh"><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>网页手势验收</title>
                         <style>body{font:20px -apple-system;padding:20px}p{margin:32px 0}button{font:inherit;padding:16px}</style></head><body>
                         <h1>网页滚动测试</h1><button onclick="this.textContent='网页点击成功'">点击网页按钮</button>
@@ -95,6 +108,16 @@ struct FrontierApp: App {
 }
 
 #if DEBUG
+@MainActor private final class StreamingUIFixture: ModelServing {
+    func complete(history: [JSONValue], system: String, tools: [JSONValue]) async throws -> ModelReply {
+        try await complete(history: history, system: system, tools: tools, onEvent: { _ in })
+    }
+    func complete(history: [JSONValue], system: String, tools: [JSONValue], onEvent: @escaping @MainActor (ModelEvent) -> Void) async throws -> ModelReply {
+        onEvent(.text("已收到第一段流式回答。[核对来源](https://source-fixture.invalid/article)"))
+        try await Task.sleep(for: .seconds(180))
+        return ModelReply(text: "离线流式验收完成")
+    }
+}
 @MainActor private final class RetryUIFixture: ModelServing {
     private var attempts = 0
     func complete(history: [JSONValue], system: String, tools: [JSONValue]) async throws -> ModelReply {

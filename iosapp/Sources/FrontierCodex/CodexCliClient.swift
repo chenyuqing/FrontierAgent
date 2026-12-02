@@ -2,7 +2,19 @@ import Foundation
 import FrontierCore
 import FAIsh
 import Observation
+import Darwin
 
+public struct RuntimeMeasurement: Sendable {
+    public let operation: String
+    public let seconds: Double
+    public let residentMiB: Double
+    public let peakResidentMiB: Double
+    public let thermal: String
+    public let lowPower: Bool
+    public var summary: String {
+        String(format: "%@ · %.2f 秒 · 进程内存 %.1f MiB · 峰值 %.1f MiB", operation, seconds, residentMiB, peakResidentMiB) + " · 温度状态 " + thermal + (lowPower ? " · 低电量模式" : "")
+    }
+}
 public struct GuestResult: Sendable { public let status: Int32; public let output: String }
 private final class GuestCancellation: @unchecked Sendable {
     let ticket: UInt64 = fa_ish_ticket()
@@ -26,6 +38,19 @@ private final class GuestCancellation: @unchecked Sendable {
     // The guest kernel is process-wide, even when clients use different instances.
     private static var busy = false
     public private(set) var activity = ""
+    public private(set) var measurements: [RuntimeMeasurement] = []
+    private func record(_ operation: String, since start: Date) {
+        var info = mach_task_basic_info()
+        var count = mach_msg_type_number_t(MemoryLayout<mach_task_basic_info>.size / MemoryLayout<natural_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(MACH_TASK_BASIC_INFO), $0, &count) }
+        }
+        var usage = rusage(); getrusage(RUSAGE_SELF, &usage)
+        let thermal: String
+        switch ProcessInfo.processInfo.thermalState { case .nominal: thermal = "正常"; case .fair: thermal = "轻度"; case .serious: thermal = "较高"; case .critical: thermal = "过高"; @unknown default: thermal = "未知" }
+        measurements.append(RuntimeMeasurement(operation: operation, seconds: Date().timeIntervalSince(start), residentMiB: result == KERN_SUCCESS ? Double(info.resident_size) / 1_048_576 : 0, peakResidentMiB: Double(usage.ru_maxrss) / 1_048_576, thermal: thermal, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled))
+        measurements = Array(measurements.suffix(8))
+    }
     private let base: URL
     private let relayConfiguration: URLSessionConfiguration
     public convenience init(base: URL? = nil) { self.init(base: base, relayConfiguration: .ephemeral) }
@@ -36,6 +61,9 @@ private final class GuestCancellation: @unchecked Sendable {
     private func initialize() async throws {
         try Task.checkCancellation()
         guard !booted else { return }
+        let began = Date()
+        let firstInstall = !FileManager.default.fileExists(atPath: base.appendingPathComponent("rootfs").path)
+        defer { record(firstInstall ? "首次准备运行组件" : "启动运行组件", since: began) }
         guard Self.available, let bundled = Self.resourceRoot else { throw FAError("当前构建没有内置 CLI 组件，请使用完成 Codex 运行组件编译的安装包") }
         let base = self.base
         activity = "正在准备设备内 Codex，首次启动需要复制运行组件…"
@@ -121,6 +149,8 @@ private final class GuestCancellation: @unchecked Sendable {
         }
     }
     private func run(arguments: [String], environment: [String], input: Data, exchange: URL, timeout: UInt32) async throws -> GuestResult {
+        let began = Date()
+        defer { record(arguments.contains("--version") ? "离线自检" : "模型调用", since: began) }
         let inputURL = exchange.appendingPathComponent("stdin.json"), outputURL = exchange.appendingPathComponent("stdout.jsonl"), errorURL = exchange.appendingPathComponent("stderr.log")
         try input.write(to: inputURL, options: .atomic)
         let cancellation = GuestCancellation()

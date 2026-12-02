@@ -55,6 +55,37 @@ final class ResearchImprovementsTests: XCTestCase {
         try first.thumbnail(of: CGSize(width: 1190, height: 1684), for: .mediaBox).pngData()?.write(to: directory.appendingPathComponent("report-preview.png"))
     }
 
+    @MainActor func testAsyncPDFProgressAndCancellation() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = AppModel(root: root, isolated: true)
+        let workspace = try SessionStore(root: root).workspace(app.session.id)
+        let text = (1...30).map { "段落\($0) " + String(repeating: "原文与公式需要完整保留。", count: 40) }.joined(separator: "\n\n")
+        _ = try workspace.write("outputs/async.md", content: "# 分页测试\n\n" + text + "\n\nFINISH-ASYNC-END")
+        var statuses: [String] = []
+        let begin = ContinuousClock.now
+        let url = try await app.exportPDFAsync("outputs/async.md") { statuses.append($0) }
+        let document = try XCTUnwrap(PDFDocument(url: url))
+        XCTAssertGreaterThan(document.pageCount, 3)
+        XCTAssertTrue(document.string?.contains("FINISH-ASYNC-END") == true)
+        XCTAssertTrue(statuses.contains { $0.contains("分页") }); XCTAssertTrue(statuses.contains { $0.contains("生成 PDF") })
+        print("ASYNC_PDF pages=\(document.pageCount) elapsed=\(begin.duration(to: .now)) progressEvents=\(statuses.count)")
+        var job: Task<URL, Error>?
+        job = Task { try await app.exportPDFAsync("outputs/async.md") { if $0.contains("排版") { job?.cancel() } } }
+        do { _ = try await job!.value; XCTFail("Cancelled export should not complete") } catch is CancellationError {}
+        XCTAssertEqual(try workspace.list().filter { $0.path.hasSuffix(".pdf") }.count, 1)
+    }
+
+    @MainActor func testIndependentSourceReaders() async throws {
+        let app = AppModel(isolated: true)
+        try await app.browser.loadHTMLFixture("<html><body>研究工具页面保留</body></html>")
+        try await app.readingBrowser.loadHTMLFixture("<html><body>用户阅读另外一个页面</body></html>")
+        app.readingBrowser.cancel()
+        let toolText = try await app.browser.view.evaluateJavaScript("document.body.innerText") as? String
+        XCTAssertEqual(toolText, "研究工具页面保留")
+        XCTAssertFalse(app.browser === app.readingBrowser)
+    }
+
     func testLegacyStepCompatibility() throws {
         let raw = "{\"id\":\"00000000-0000-0000-0000-000000000001\",\"role\":\"tool\",\"text\":\"旧步骤\",\"success\":false}"
         let item = try JSONDecoder().decode(TranscriptItem.self, from: Data(raw.utf8))

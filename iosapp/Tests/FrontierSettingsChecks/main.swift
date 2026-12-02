@@ -15,6 +15,7 @@ import FrontierUI
     try await checkDraftDuringRequest()
     try checkConversationReadingPosition()
     try checkSessionDeletion()
+    try await checkImportAndHistory()
     var count = 0
     func expect(_ condition: @autoclosure () throws -> Bool, _ label: String) throws {
         guard try condition() else { throw FAError("验证失败：" + label) }; count += 1

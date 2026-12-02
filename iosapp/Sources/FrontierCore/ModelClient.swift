@@ -1,6 +1,6 @@
 import Foundation
 
-public struct ToolCall: Sendable {
+public struct ToolCall: Codable, Sendable {
     public var id: String; public var name: String; public var arguments: String
     public init(id: String, name: String, arguments: String) { self.id = id; self.name = name; self.arguments = arguments }
     public var json: JSONValue { ["id": .string(id), "type": "function", "function": ["name": .string(name), "arguments": .string(arguments)]] }
@@ -16,6 +16,12 @@ public struct ModelReply: Sendable {
 }
 @MainActor public protocol ModelServing {
     func complete(history: [JSONValue], system: String, tools: [JSONValue]) async throws -> ModelReply
+    func complete(history: [JSONValue], system: String, tools: [JSONValue], onEvent: @escaping @MainActor (ModelEvent) -> Void) async throws -> ModelReply
+}
+public extension ModelServing {
+    func complete(history: [JSONValue], system: String, tools: [JSONValue], onEvent: @escaping @MainActor (ModelEvent) -> Void) async throws -> ModelReply {
+        try await complete(history: history, system: system, tools: tools)
+    }
 }
 public enum ModelCodec {
     /// Provider-specific reasoning IDs cannot be replayed into another model/provider.
@@ -90,14 +96,21 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
 @MainActor public final class ModelClient: ModelServing {
     private let settings: ConnectionSettings
     private let key: String
-    public init(settings: ConnectionSettings, key: String) { self.settings = settings; self.key = key }
+    private let configuration: URLSessionConfiguration
+    public init(settings: ConnectionSettings, key: String, configuration: URLSessionConfiguration = .ephemeral) { self.settings = settings; self.key = key; self.configuration = configuration }
     public func complete(history: [JSONValue], system: String, tools: [JSONValue]) async throws -> ModelReply {
+        try await complete(history: history, system: system, tools: tools, onEvent: { _ in })
+    }
+    public func complete(history: [JSONValue], system: String, tools: [JSONValue], onEvent: @escaping @MainActor (ModelEvent) -> Void) async throws -> ModelReply {
         guard settings.transport != .codexCLI else { throw FAError("内置 CLI 必须经过 CodexCliClient 调用") }
         guard !key.trimmed.isEmpty, !key.contains("\n"), !key.contains("\r") else { throw FAError("请在设置中填写有效 API Key") }
         var request = URLRequest(url: try settings.url()); request.httpMethod = "POST"; request.timeoutInterval = 120
         request.setValue("application/json", forHTTPHeaderField: "Content-Type"); request.setValue("Bearer " + key.trimmed, forHTTPHeaderField: "Authorization")
-        request.httpBody = try ModelCodec.request(settings: settings, history: history, system: system, tools: tools).data()
-        let config = URLSessionConfiguration.ephemeral; config.timeoutIntervalForRequest = 120; config.timeoutIntervalForResource = 150
+        var body = try ModelCodec.request(settings: settings, history: history, system: system, tools: tools)
+        body["stream"] = .bool(settings.streaming != false)
+        request.httpBody = try body.data()
+        request.setValue("text/event-stream, application/json", forHTTPHeaderField: "Accept")
+        let config = configuration.copy() as! URLSessionConfiguration; config.timeoutIntervalForRequest = 120; config.timeoutIntervalForResource = 150
         config.urlCache = nil; config.httpCookieStorage = nil
         let session = URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
@@ -112,6 +125,24 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
             }
         }
         guard response.expectedContentLength <= 2_097_152 else { throw FAError("接口返回超过 2 MB") }
+        if http.mimeType?.lowercased() == "text/event-stream" {
+            var decoder = ModelStreamDecoder(transport: settings.transport)
+            var last = ContinuousClock.now; var shown = ""; var count = 0
+            do {
+                for try await byte in bytes {
+                    count += 1; if count % 4096 == 0 { try Task.checkCancellation() }
+                    try decoder.append(byte)
+                    if byte == 10, shown.isEmpty || last.duration(to: .now) >= .milliseconds(60), decoder.text != shown {
+                        shown = decoder.text; last = .now; onEvent(.text(shown))
+                    }
+                }
+                try Task.checkCancellation()
+                let reply = try decoder.result()
+                if reply.text != shown { onEvent(.text(reply.text)) }
+                return reply
+            } catch { onEvent(.reset); throw error }
+        }
+        // Some compatible providers ignore stream=true and return a complete JSON reply.
         var data = Data(); data.reserveCapacity(16_384)
         for try await byte in bytes {
             if data.count % 4096 == 0 { try Task.checkCancellation() }

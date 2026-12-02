@@ -25,6 +25,12 @@ struct SettingsView: View {
                     Label(model.codexStatus, systemImage: "cpu").font(.callout)
                     Button("检查内置 Codex") { model.checkCodexRuntime() }
                         .disabled(model.connectionBusy).accessibilityIdentifier("checkCodexRuntime")
+                    if !model.runtimeMeasurements.isEmpty {
+                        DisclosureGroup("本次运行测量") {
+                            ForEach(Array(model.runtimeMeasurements.enumerated()), id: \.offset) { _, value in Text(value).font(.caption).textSelection(.enabled) }
+                            Text("仅记录耗时、进程内存和系统温度状态；不包含密钥或对话。峰值为应用进程累计值，温度状态不等于耗电测量。").font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
                     if model.testing {
                         ProgressView(model.codexActivity.isEmpty ? "正在测试…" : model.codexActivity)
                         Button("停止测试", role: .cancel) { model.stopConnectionTest() }
@@ -192,6 +198,10 @@ private struct GroupEditor: View {
     private var chatOptions: some View {
         Section {
             Picker("调用方式", selection: $group.connection.transport) { ForEach(ConnectionSettings.Transport.allCases, id: \.self) { Text($0.title).tag($0) } }.accessibilityIdentifier("modelTransport")
+            if group.connection.transport != .codexCLI {
+                Toggle("流式显示回答", isOn: Binding(get: { group.connection.streaming != false }, set: { group.connection.streaming = $0 }))
+                Text("不支持流式的服务可关闭此选项。工具只在完整接收并校验后执行。").font(.caption).foregroundStyle(.secondary)
+            }
             Picker("推理强度", selection: $group.connection.effort) { Text("接口默认").tag(""); Text("低").tag("low"); Text("中").tag("medium"); Text("高").tag("high"); Text("极高").tag("xhigh") }.accessibilityIdentifier("reasoningEffort")
             Button("测试工具调用") { model.testConnection(group: group, key: key) }.disabled(model.connectionBusy).accessibilityIdentifier("testConnection")
             if model.testing { ProgressView(model.codexActivity.isEmpty ? "正在验证工具调用…" : model.codexActivity); Button("停止测试", role: .cancel) { model.stopConnectionTest() } }

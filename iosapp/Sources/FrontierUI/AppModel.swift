@@ -27,8 +27,20 @@ enum KeyVault {
     }
 }
 @MainActor @Observable public final class AppModel {
-    public var session = ResearchSession()
-    public var sessions: [ResearchSession] = []
+    public var session = ResearchSession() {
+        didSet {
+            if oldValue.id != session.id {
+                importResults = []; importStatus = ""
+            } else if oldValue.draft != session.draft { scheduleDraftSave() }
+            if loadingHistory { editedDuringLoad = true }
+        }
+    }
+    public var sessions: [SessionSummary] = []
+    public private(set) var loadingHistory = false
+    private var draftSave: Task<Void, Never>?
+    private var savedDraft: (UUID, String)?
+    private var editedDuringLoad = false
+    private var fileMutationCount = -1
     public var files: [WorkspaceFile] = []
     public private(set) var configuration = ModelConfiguration()
     public private(set) var searchSettings = SearchSettings()
@@ -51,9 +63,13 @@ enum KeyVault {
     public var notice: String?
     public var testing = false
     public var testResult = ""
+    public var streamedText = ""
+    public var requestStartedAt: Date?
+    public var firstTextSeconds: Double?
     public var backgroundStatus = ""
     public var showSettings = false
     public let browser = WebReader()
+    public let readingBrowser = WebReader()
     private let isolated: Bool
     private let modelOverride: (any ModelServing)?
     private var store: SessionStore?
@@ -107,10 +123,34 @@ enum KeyVault {
                 if placeholderIDs.contains(next.chatID), let replacement = next.groups.first(where: { $0.kind == .chat && !$0.connection.model.trimmed.isEmpty && !key(for: $0).trimmed.isEmpty }) { next.chatID = replacement.id }
                 try writeConfiguration(next)
             }
-            sessions = try store.sessions()
-            if let last = sessions.first { session = try store.load(last.id) }
-            if demo { try loadDemo(store) }
-            refreshFiles()
+            if isolated || demo {
+                sessions = try store.summaries()
+                if let last = sessions.first { session = try store.load(last.id) }
+                if demo { try loadDemo(store) }
+                refreshFiles()
+            } else {
+                loadingHistory = true
+                Task { [weak self] in
+                    guard let self else { return }
+                    defer {
+                        self.loadingHistory = false
+                        if self.editedDuringLoad { self.persist() }
+                    }
+                    do {
+                        self.sessions = try await store.summariesAsync()
+                        if !self.editedDuringLoad, let last = self.sessions.first {
+                            let loaded = try await store.loadAsync(last.id)
+                            if !self.editedDuringLoad {
+                                self.session = loaded
+                                self.editedDuringLoad = false
+                            }
+                        }
+                        self.refreshFiles()
+                        let warnings = store.takeWarnings()
+                        if !warnings.isEmpty { self.notice = warnings.joined(separator: "\n") }
+                    } catch { self.notice = safeError(error) }
+                }
+            }
         } catch { notice = safeError(error) }
     }
     private func loadDemo(_ store: SessionStore) throws {
@@ -127,17 +167,30 @@ enum KeyVault {
         _ = try notebook.finish(["content": "# 让结论有据可查\n\n可靠的研究，始于**可追溯的来源**，也需要诚实地说明未知之处。[S1]\n\n## 三个值得检查的细节\n\n- **回到原文**：检查结论是否被资料直接支持。\n- **确认独立性**：多个网站可能转述同一来源。\n- **说明局限**：区分事实、推断和待验证的问题。[S1]\n\n| 检查项 | 阅读时关注什么 |\n| --- | --- |\n| 证据 | 原始出处与连续原文 |\n| 判断 | 是否存在相反解释 |\n| 局限 | 哪些问题尚未解决 |"], workspace: workspace)
         session.notebook = notebook; session.status = notebook.phaseTitle
         session.messages = [TranscriptItem(role: "user", text: session.title), TranscriptItem(role: "tool", text: "阅读导入资料", detail: "已保存来源 S1 的原文。", success: true), TranscriptItem(role: "tool", text: "记录证据并复核", detail: "两个问题均已覆盖。", success: true), TranscriptItem(role: "report", text: notebook.report)]
-        try store.save(session); sessions = try store.sessions()
+        try store.save(session); sessions = try store.summaries()
     }
-    public var canSend: Bool { !session.running && !importingFiles && !testing && !session.draft.trimmed.isEmpty && store != nil && configurationReady }
-    public var canRetry: Bool { !importingFiles && !connectionBusy && store != nil && configurationReady && session.retryRequest != nil }
+    public var hasConfiguredModel: Bool { configurationReady && !settings.model.trimmed.isEmpty && !key.trimmed.isEmpty }
+    public var canSend: Bool { !loadingHistory && session.pendingTools == nil && !session.running && !importingFiles && !testing && !session.draft.trimmed.isEmpty && store != nil && configurationReady }
+    public var canRetry: Bool { !loadingHistory && !importingFiles && !connectionBusy && store != nil && configurationReady && session.retryRequest != nil }
     public func refreshFiles() { do { files = try store?.workspace(session.id).list() ?? [] } catch { notice = safeError(error) } }
     public func persist() {
-        do { session.updatedAt = Date(); try store?.save(session); sessions = try store?.sessions() ?? [] } catch { notice = safeError(error) }
+        guard !loadingHistory else { return }
+        draftSave?.cancel(); flushDraft()
+        if !session.running { session.updatedAt = Date() }
+        let summary = SessionSummary(session)
+        if let index = sessions.firstIndex(where: { $0.id == summary.id }) { sessions[index] = summary } else { sessions.append(summary) }
+        sessions.sort { $0.updatedAt > $1.updatedAt }
+        guard !session.running, let store else { return }
+        if isolated { do { try store.save(session) } catch { notice = safeError(error) } }
+        else {
+            store.enqueueSave(session) { [weak self] error in
+                if let error { Task { @MainActor in self?.notice = error } }
+            }
+        }
     }
-    public func newSession() { guard !session.running, !importingFiles else { return }; persist(); session = ResearchSession(); refreshFiles() }
+    public func newSession() { guard !loadingHistory, !session.running, !importingFiles else { return }; persist(); session = ResearchSession(); refreshFiles() }
     public func deleteSession(_ id: UUID) throws {
-        guard !session.running, !importingFiles else { throw FAError("请先停止当前任务再删除会话") }
+        guard !loadingHistory, !session.running, !importingFiles else { throw FAError("请先等待加载或停止当前任务再删除会话") }
         guard let store else { throw FAError("会话存储暂不可用") }
         try store.delete(id)
         if session.id == id {
@@ -145,13 +198,64 @@ enum KeyVault {
             files = []
             refreshFiles()
         }
-        sessions = try store.sessions()
+        sessions = try store.summaries()
     }
     public func select(_ id: UUID) {
-        guard !session.running, !importingFiles else { return }; persist()
-        do { if let loaded = try store?.load(id) { session = loaded; refreshFiles() } } catch { notice = safeError(error) }
+        guard !loadingHistory, !session.running, !importingFiles, let store else { return }; persist()
+        if isolated {
+            do { session = try store.load(id); refreshFiles() } catch { notice = safeError(error) }
+        } else {
+            editedDuringLoad = false; loadingHistory = true
+            Task {
+                defer {
+                    loadingHistory = false
+                    if editedDuringLoad { persist() }
+                }
+                do {
+                    let loaded = try await store.loadAsync(id)
+                    guard !editedDuringLoad else { return }
+                    session = loaded; editedDuringLoad = false; refreshFiles()
+                }
+                catch { notice = safeError(error) }
+            }
+        }
+    }
+    private func scheduleDraftSave() {
+        draftSave?.cancel()
+        let id = session.id
+        draftSave = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+            guard let self, self.session.id == id else { return }
+            if self.session.running { self.flushDraft() } else { self.persist() }
+        }
+    }
+    private func flushDraft() {
+        guard let store, savedDraft?.0 != session.id || savedDraft?.1 != session.draft else { return }
+        let id = session.id, text = session.draft
+        if isolated {
+            do { try store.saveDraft(text, id: id); savedDraft = (id, text) } catch { notice = safeError(error) }
+        } else {
+            savedDraft = (id, text)
+            store.enqueueDraft(text, id: id) { [weak self] error in
+                if let error {
+                    Task { @MainActor in
+                        guard let self else { return }
+                        if self.savedDraft?.0 == id && self.savedDraft?.1 == text { self.savedDraft = nil }
+                        self.notice = error
+                    }
+                }
+            }
+        }
+    }
+    public func renameSession(_ id: UUID, title: String) throws {
+        guard !loadingHistory, !session.running, !importingFiles, let store else { return }
+        let title = title.trimmed
+        guard !title.isEmpty, title.count <= 100 else { throw FAError("标题需要 1–100 个字符") }
+        if id == session.id { session.title = title; persist() }
+        else { var value = try store.load(id); value.title = title; try store.save(value); sessions = try store.summaries() }
     }
     public var codexStatus: String { EmbeddedCodex.status }
+    public var runtimeMeasurements: [String] { EmbeddedCodex.shared.measurements.map(\.summary) }
     public var codexActivity: String { EmbeddedCodex.shared.activity }
     private func modelClient(group: ModelGroup? = nil, apiKey: String? = nil) throws -> any ModelServing {
         if isolated {
@@ -177,14 +281,17 @@ enum KeyVault {
     }
     private func startRequest(_ message: String, resuming: Bool) {
         guard !importingFiles else { return }
-        guard !session.running, !testing, let store else { return }
+        guard !loadingHistory, !session.running, !testing, let store else { return }
         guard !message.trimmed.isEmpty else { return }
+        guard resuming || session.pendingTools == nil else { notice = "请先重试并结算上次中断的工具"; return }
         guard !key.trimmed.isEmpty else { showSettings = true; return }
         do {
             _ = try settings.url()
             let identity = configuration.chatID.uuidString + "|" + settings.endpoint + "|" + settings.model + "|" + settings.transport.rawValue
             if session.modelIdentity != identity {
-                session.history = ModelCodec.portableHistory(session.history); session.modelIdentity = identity
+                session.history = ModelCodec.portableHistory(session.history)
+                if let pending = session.pendingTools { session.pendingTools?.message = ModelCodec.portableHistory([pending.message])[0] }
+                session.modelIdentity = identity
             }
             let imageClient: (any ImageGenerating)?
             if let group = imageGroup, !key(for: group).trimmed.isEmpty {
@@ -198,15 +305,25 @@ enum KeyVault {
                 var merged = current
                 merged.draft = self.session.draft
                 self.session = merged
-                if merged.draft != current.draft {
-                    do { try store.save(merged) } catch { self.notice = safeError(error) }
-                }
-                self.refreshFiles()
+                self.flushDraft()
+                let mutations = current.messages.filter { $0.success == true && ["write_file", "generate_image", "finalize_answer"].contains($0.toolName ?? "") }.count
+                if mutations != self.fileMutationCount { self.fileMutationCount = mutations; self.refreshFiles() }
                 #if os(iOS)
                 self.continuedResearch.update(completedSteps: max(0, current.history.filter { $0["role"].string == "assistant" || $0["role"].string == "tool" }.count - initialSteps), status: current.status)
                 #endif
             }
+            engine.onEvent = { [weak self] event in
+                guard let self else { return }
+                switch event {
+                case .reset: self.streamedText = ""
+                case .text(let text):
+                    self.streamedText = text
+                    if self.firstTextSeconds == nil, !text.isEmpty, let start = self.requestStartedAt { self.firstTextSeconds = Date().timeIntervalSince(start) }
+                }
+            }
             if !resuming { session.draft = "" }
+            flushDraft()
+            requestStartedAt = Date(); firstTextSeconds = nil; streamedText = ""
             session.running = true
             #if os(iOS)
             requestKeepsScreenAwake = true
@@ -374,29 +491,68 @@ enum KeyVault {
         let client = FathomSearchClient(settings: settings, key: key)
         return try await client.testSearch()
     }
+    public struct ImportResult: Identifiable {
+        public let id = UUID()
+        public let url: URL
+        public let path: String?
+        public let error: String?
+    }
     public private(set) var importingFiles = false
-    public func importFiles(_ urls: [URL]) {
-        guard !session.running, !importingFiles, let workspace = try? store?.workspace(session.id) else { return }
-        importingFiles = true
-        Task {
-            defer { importingFiles = false; persist(); refreshFiles() }
-            do {
-                try await Task.detached(priority: .userInitiated) {
-                    for url in urls {
-                        let granted = url.startAccessingSecurityScopedResource(); defer { if granted { url.stopAccessingSecurityScopedResource() } }
-                        let pdf = url.pathExtension.lowercased() == "pdf"
-                        let limit = pdf ? PDFImport.maxBytes : Workspace.maxBytes
-                        let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-                        guard size <= limit else { throw FAError(pdf ? "PDF 最多 20 MB" : "文本最多 1 MB") }
-                        let handle = try FileHandle(forReadingFrom: url); defer { try? handle.close() }
-                        let data = try handle.read(upToCount: limit + 1) ?? Data()
-                        guard data.count <= limit else { throw FAError("文件超过导入大小限制") }
-                        let text = try pdf ? PDFImport.text(data, name: url.lastPathComponent) : data
-                        _ = try workspace.importText(name: url.lastPathComponent + (pdf ? ".txt" : ""), data: text)
-                    }
-                }.value
-                notice = "资料已导入。PDF 文字带原始页码，图片与扫描内容请结合原件核对。"
-            } catch { notice = safeError(error) }
+    public private(set) var importResults: [ImportResult] = []
+    public private(set) var importStatus = ""
+    public private(set) var importCompleted = 0
+    public private(set) var importTotal = 0
+    private var importTask: Task<Void, Never>?
+    private var importGeneration = UUID()
+    public func cancelImport() { importTask?.cancel() }
+    public func retryFailedImports() {
+        beginImport(importResults.filter { $0.error != nil }.map(\.url), retaining: importResults.filter { $0.path != nil })
+    }
+    public func importFiles(_ urls: [URL]) { beginImport(urls, retaining: []) }
+    private func beginImport(_ urls: [URL], retaining successes: [ImportResult]) {
+        guard !loadingHistory, !session.running, !importingFiles, !urls.isEmpty, let workspace = try? store?.workspace(session.id) else { return }
+        importingFiles = true; importResults = successes; importCompleted = 0; importTotal = urls.count
+        let token = UUID(); importGeneration = token
+        importTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.importingFiles = false; self.importTask = nil; self.persist(); self.refreshFiles() }
+            for (index, url) in urls.enumerated() {
+                if Task.isCancelled {
+                    for remaining in urls[index...] { self.importResults.append(ImportResult(url: remaining, path: nil, error: "已取消，尚未导入")) }
+                    break
+                }
+                self.importStatus = "正在导入 \(index + 1)/\(urls.count) · \(url.lastPathComponent)"
+                let owner = self
+                let worker = Task.detached(priority: .userInitiated) {
+                    let granted = url.startAccessingSecurityScopedResource(); defer { if granted { url.stopAccessingSecurityScopedResource() } }
+                    let pdf = url.pathExtension.lowercased() == "pdf"
+                    let limit = pdf ? PDFImport.maxBytes : Workspace.maxBytes
+                    let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                    guard size <= limit else { throw FAError(pdf ? "PDF 最多 20 MB" : "文本最多 1 MB") }
+                    try Task.checkCancellation()
+                    let handle = try FileHandle(forReadingFrom: url); defer { try? handle.close() }
+                    let data = try handle.read(upToCount: limit + 1) ?? Data()
+                    guard data.count <= limit else { throw FAError("文件超过导入大小限制") }
+                    let text = try pdf ? PDFImport.text(data, name: url.lastPathComponent, progress: { page, count in
+                        Task { @MainActor in
+                            guard owner.importGeneration == token, owner.importingFiles, owner.importCompleted == index else { return }
+                            owner.importStatus = "\(url.lastPathComponent) · 第 \(page)/\(count) 页"
+                        }
+                    }) : data
+                    try Task.checkCancellation()
+                    return try workspace.importText(name: url.lastPathComponent + (pdf ? ".txt" : ""), data: text)
+                }
+                do {
+                    let path = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+                    self.importResults.append(ImportResult(url: url, path: path, error: nil))
+                } catch {
+                    self.importResults.append(ImportResult(url: url, path: nil, error: safeError(error)))
+                }
+                self.importCompleted += 1
+                self.refreshFiles()
+            }
+            let success = self.importResults.filter { $0.path != nil }.count
+            self.importStatus = "已导入 \(success) 份，\(self.importResults.count - success) 份未完成"
         }
     }
     #if os(iOS)
@@ -407,6 +563,18 @@ enum KeyVault {
         let output = "outputs/" + ((path as NSString).lastPathComponent as NSString).deletingPathExtension + "-" + UUID().uuidString.prefix(8) + ".pdf"
         let url = try workspace.resolve(output, writing: true)
         try data.write(to: url, options: .withoutOverwriting); refreshFiles(); return url
+    }
+    public func exportPDFAsync(_ path: String, progress: @escaping @MainActor (String) -> Void) async throws -> URL {
+        guard let workspace = try store?.workspace(session.id) else { throw FAError("工作区不可用") }
+        let sessionID = session.id
+        let source = try await Task.detached(priority: .userInitiated) { try workspace.read(path) }.value
+        let data = try await RichPDFDocument.dataAsync(markdown: source, title: (path as NSString).lastPathComponent, progress: progress)
+        try Task.checkCancellation()
+        let output = "outputs/" + ((path as NSString).lastPathComponent as NSString).deletingPathExtension + "-" + UUID().uuidString.prefix(8) + ".pdf"
+        let url = try workspace.resolve(output, writing: true)
+        try await Task.detached(priority: .userInitiated) { try data.write(to: url, options: .withoutOverwriting) }.value
+        if session.id == sessionID { refreshFiles() }
+        return url
     }
     #endif
     public func continueAfterFailure(_ item: TranscriptItem, alternate: Bool) {

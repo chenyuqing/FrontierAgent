@@ -16,19 +16,32 @@ import Foundation
     private var imageAttempts = 0
     private var imagePrompts = Set<String>()
     private var imageToolUsed = false
+    public var onEvent: @MainActor (ModelEvent) -> Void = { _ in }
     private let update: (ResearchSession) -> Void
     public init(session: ResearchSession, store: SessionStore, model: any ModelServing, web: any WebReading, images: (any ImageGenerating)? = nil, imageAvailability: ImageModelAvailability = .notConfigured, update: @escaping (ResearchSession) -> Void = { _ in }) throws {
         self.session = session; self.workspace = try store.workspace(session.id); self.store = store; self.model = model; self.web = web; self.images = images; self.update = update
         self.imageAvailability = images != nil ? .ready : (imageAvailability == .ready ? .notConfigured : imageAvailability)
     }
-    private func checkpoint() throws { session.updatedAt = Date(); try store.save(session); update(session) }
+    private struct CheckpointFailure: Error {}
+    private func checkpoint() async throws {
+        let previous = session.checkpointAt
+        session.updatedAt = Date()
+        session.checkpointAt = session.updatedAt
+        do { try await store.saveAsync(session) } catch {
+            session.checkpointAt = previous
+            throw CheckpointFailure()
+        }
+        update(session)
+    }
     public func run(_ user: String, resuming: Bool = false) async {
         do {
             guard !user.trimmed.isEmpty, user.count <= 20_000 else { throw FAError("请输入 1–20000 字符的问题") }
+            guard resuming || session.pendingTools == nil else { throw FAError("请先重试并结算上次中断的工具，再发送新问题") }
             let prepareNotebook = !resuming || session.pendingRequestStarted == false
             session.pendingRequest = user
             if !resuming { session.pendingRequestStarted = false }
-            imageAttempts = 0; imagePrompts = []; imageToolUsed = false
+            if !resuming { session.requestImagePrompts = []; session.uncertainImageRequest = false }
+            imagePrompts = Set(session.requestImagePrompts ?? []); imageAttempts = imagePrompts.count; imageToolUsed = !imagePrompts.isEmpty
             if session.mode == .research && session.scope == .documents {
                 guard try workspace.list().contains(where: { $0.path.hasPrefix("inputs/") }) else { throw FAError("请先在资料中导入文本文件，再开始资料研究") }
             }
@@ -42,9 +55,13 @@ import Foundation
                 if session.notebook == nil { session.notebook = ResearchNotebook(goal: user, scope: session.scope) } else if prepareNotebook { session.notebook?.continueWith(user) }
             }
             session.pendingRequestStarted = true
-            try checkpoint()
+            try await checkpoint()
             let available = ToolCatalog.tools(mode: session.mode, scope: session.scope, images: images != nil)
             let names = Set(available.map { $0["function"]["name"].string })
+            if session.pendingTools != nil {
+                try await finishToolGroup(names: names)
+                if try await finishResearchIfReady() { return }
+            }
             var emptyTurns = 0
             var imageCapabilityCorrections = 0
             var webAttempted = false
@@ -55,12 +72,13 @@ import Foundation
                 session.history = Self.trimHistory(session.history)
                 var reply = try await completeModel(tools: available, turn: turn)
                 try Task.checkCancellation()
+                onEvent(.reset)
                 if reply.calls.isEmpty, names.contains("web_search"), !webAttempted, Self.deniesWebTools(reply.text) {
                     guard !webCapabilityCorrected else { throw FAError("FA 已提供联网工具，但当前模型未调用。请重试或切换支持工具调用的模型，无需另配搜索密钥。") }
                     webCapabilityCorrected = true
                     session.history.append(reply.message)
                     session.history.append(["role": "system", "content": "本轮 FA 已提供 web_search 和 web_open，由手机内置浏览器执行，无需搜索 API Key。刚才没有联网工具的判断错误。请按原问题请求这些 FA 工具，不要因 Codex 自带搜索关闭或历史能力说明而拒绝；不要编造结果。"])
-                    try checkpoint(); continue
+                    try await checkpoint(); continue
                 }
                 if reply.calls.isEmpty, !imageToolUsed, ImageModelAvailability.isCapabilityDenial(reply.text) {
                     if images != nil, imageCapabilityCorrections == 0 {
@@ -69,7 +87,7 @@ import Foundation
                         imageCapabilityCorrections += 1
                         session.history.append(reply.message)
                         session.history.append(["role": "user", "content": "应用已检测到启用的生图模型。上一条对工具可用性的判断错误；请根据原始需求调用 generate_image。这里只更正能力判断：若请求内容本身存在限制，应具体说明，不能归因于没有生图功能。"])
-                        try checkpoint(); continue
+                        try await checkpoint(); continue
                     }
                     let message = images == nil ? imageAvailability.message : "生图模型已配置，但当前对话模型没有调用生图工具。请重试，或切换支持工具调用的对话模型。"
                     reply = ModelReply(text: message)
@@ -77,70 +95,108 @@ import Foundation
                 if reply.calls.isEmpty {
                     session.history.append(reply.message)
                     if !reply.text.trimmed.isEmpty { session.messages.append(TranscriptItem(role: session.mode == .research ? "progress" : "assistant", text: reply.text)) }
-                    if session.mode != .research, !reply.text.trimmed.isEmpty { session.pendingRequest = nil; session.running = false; session.status = "已完成"; try checkpoint(); return }
+                    if session.mode != .research, !reply.text.trimmed.isEmpty { session.pendingRequest = nil; session.running = false; session.status = "已完成"; try await checkpoint(); return }
                     emptyTurns += 1
                     if emptyTurns >= 3 { throw FAError("模型连续三轮未调用研究工具，进度已暂停。请确认模型支持工具调用，或在设置中运行连接测试") }
                     session.history.append(["role": "user", "content": .string(session.mode == .research ? "深度研究尚未完成。请实际调用研究工具，从 research_plan、查资料、记录证据推进，经过 review_research 后以 finalize_answer 完成；普通文字不算完成。" : "返回为空，请给出答案或调用工具。")])
-                    try checkpoint(); continue
+                    try await checkpoint(); continue
                 }
                 emptyTurns = 0
-                var results: [JSONValue] = []
-                let invalidFinalize = reply.calls.contains { $0.name == "finalize_answer" } && reply.calls.count != 1
-                for call in reply.calls {
-                    let began = Date()
-                    var result: String; var success = false
-                    var target = ""
-                    do {
-                        try Task.checkCancellation()
-                        guard names.contains(call.name) else { throw FAError("当前模式未提供该工具") }
-                        guard !invalidFinalize else { throw FAError("finalize_answer 必须单独调用，当前整组工具未执行") }
-                        let args = try JSONValue(json: call.arguments)
-                        guard case .object = args else { throw FAError("工具参数必须是 JSON 对象") }
-                        target = ["query", "url", "path"].map { args[$0].string }.first(where: { !$0.isEmpty }) ?? ""
-                        let displayTarget = URL(string: target)?.host ?? String(target.prefix(100))
-                        session.status = ToolCatalog.title(call.name) + (displayTarget.isEmpty ? "" : " · " + displayTarget); update(session)
-                        if ["web_search", "web_open"].contains(call.name) { webAttempted = true }
-                        result = try await execute(call.name, args: args)
-                        success = true
-                    } catch {
-                        result = "操作未完成：" + safeError(error)
-                        if call.name == "web_open", let args = try? JSONValue(json: call.arguments),
-                           let url = try? Endpoint.web(args["url"].string),
-                           var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) {
-                            // Identify the failing source without exposing signed query parameters.
-                            parts.query = nil; parts.fragment = nil
-                            result += "\n来源：" + (parts.string ?? url.host ?? "网页")
-                            result += "\n请换一个公开来源继续，不要把未读取到的内容当作证据。"
-                        }
-                    }
-                    result = String(result.prefix(24_000))
-                    results.append(["role": "tool", "tool_call_id": .string(call.id), "content": .string(result)])
-                    var item = TranscriptItem(role: "tool", text: ToolCatalog.title(call.name), detail: result, success: success, researchID: session.notebook?.id)
-                    item.toolName = call.name; item.toolTarget = target; item.elapsedSeconds = Date().timeIntervalSince(began)
-                    session.messages.append(item)
-                    // Checkpoints save evidence immediately. The whole model tool group is appended together below.
-                    try checkpoint()
-                }
-                session.history.append(reply.message); session.history += results
-                try checkpoint()
-                if session.notebook?.done == true {
-                    session.messages.append(TranscriptItem(role: "report", text: session.notebook!.report, researchID: session.notebook!.id))
-                    session.pendingRequest = nil; session.running = false; session.status = session.notebook!.phaseTitle; try checkpoint(); return
-                }
+                session.pendingTools = PendingToolGroup(reply: reply)
+                try await checkpoint()
+                if reply.calls.contains(where: { ["web_search", "web_open"].contains($0.name) }) { webAttempted = true }
+                try await finishToolGroup(names: names)
+                if try await finishResearchIfReady() { return }
                 try Task.checkCancellation()
             }
             throw FAError("已达到本轮工作上限，进度已保存。发送“继续”可从已有证据接着研究")
         } catch {
-            session.running = false; session.notebook?.pause(); session.status = safeError(error)
+            onEvent(.reset)
+            session.running = false; session.notebook?.pause(); session.status = error is CheckpointFailure ? "进度保存失败，请检查设备空间后重试" : safeError(error)
             session.messages.append(TranscriptItem(role: "notice", text: session.status))
-            do { try checkpoint() } catch { session.status = "本地保存失败，请检查设备空间；当前内容仍保留在界面中"; update(session) }
+            do { try await checkpoint() } catch { session.status = "本地保存失败，请检查设备空间；当前内容仍保留在界面中"; update(session) }
         }
+    }
+    private func finishResearchIfReady() async throws -> Bool {
+        guard let notebook = session.notebook, notebook.done else { return false }
+        if !session.messages.contains(where: { $0.role == "report" && $0.researchID == notebook.id && $0.text == notebook.report }) {
+            session.messages.append(TranscriptItem(role: "report", text: notebook.report, researchID: notebook.id))
+        }
+        session.pendingRequest = nil; session.running = false; session.status = notebook.phaseTitle
+        try await checkpoint(); return true
+    }
+    private func finishToolGroup(names: Set<String>) async throws {
+        guard let initial = session.pendingTools else { return }
+        let invalidFinalize = initial.entries.contains { $0.call.name == "finalize_answer" } && initial.entries.count != 1
+        for index in initial.entries.indices {
+            try Task.checkCancellation()
+            guard let entry = session.pendingTools?.entries[index], entry.result == nil else { continue }
+            let call = entry.call, began = Date()
+            var result: String; var success = false; var target = ""
+            do {
+                guard names.contains(call.name) else { throw FAError("当前模式未提供该工具") }
+                guard !invalidFinalize else { throw FAError("finalize_answer 必须单独调用，当前整组工具未执行") }
+                let args = try JSONValue(json: call.arguments)
+                guard case .object = args else { throw FAError("工具参数必须是 JSON 对象") }
+                target = ["query", "url", "path"].map { args[$0].string }.first(where: { !$0.isEmpty }) ?? ""
+                session.status = ToolCatalog.title(call.name) + (target.isEmpty ? "" : " · " + (URL(string: target)?.host ?? String(target.prefix(100))))
+                update(session)
+                if entry.started && call.name == "generate_image" {
+                    session.uncertainImageRequest = true
+                    throw FAError("上次生图的远端结果待确认，已阻止自动重发；请核对服务商记录和已有文件后再发起新请求")
+                }
+                if !entry.started {
+                    if call.name == "write_file" {
+                        let url = try workspace.resolve(args.text("path", limit: 1024), writing: true)
+                        session.pendingTools?.entries[index].fileExisted = FileManager.default.fileExists(atPath: url.path)
+                    }
+                    // Persist intent before any side effect. A failed save must stop execution.
+                    session.pendingTools?.entries[index].started = true
+                    do {
+                        try await checkpoint()
+                        try Task.checkCancellation()
+                    } catch {
+                        // No tool has been dispatched yet.
+                        session.pendingTools?.entries[index].started = false
+                        throw error
+                    }
+                }
+                if entry.started && call.name == "write_file" && entry.fileExisted == false,
+                   let path = try? args.text("path", limit: 1024),
+                   let expected = try? args.text("content", limit: 200_000),
+                   let text = try? workspace.read(path), text == expected {
+                    result = "已核对并恢复此前保存的文件：" + path
+                } else { result = try await execute(call.name, args: args) }
+                success = true
+            } catch {
+                if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled { throw CancellationError() }
+                if error is CheckpointFailure { throw error }
+                result = "操作未完成：" + safeError(error)
+                if call.name == "web_open", let args = try? JSONValue(json: call.arguments),
+                   let url = try? Endpoint.web(args["url"].string), var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+                    parts.query = nil; parts.fragment = nil
+                    result += "\n来源：" + (parts.string ?? url.host ?? "网页") + "\n请换一个公开来源继续，不要把未读取到的内容当作证据。"
+                }
+            }
+            result = String(result.prefix(24_000))
+            session.pendingTools?.entries[index].result = result
+            var item = TranscriptItem(role: "tool", text: ToolCatalog.title(call.name), detail: result, success: success, researchID: session.notebook?.id)
+            item.toolName = call.name; item.toolTarget = target; item.elapsedSeconds = Date().timeIntervalSince(began)
+            session.messages.append(item)
+            try await checkpoint()
+        }
+        guard let completed = session.pendingTools, completed.entries.allSatisfy({ $0.result != nil }) else { return }
+        session.history.append(completed.message)
+        session.history += completed.entries.map { ["role": "tool", "tool_call_id": .string($0.call.id), "content": .string($0.result!)] }
+        session.pendingTools = nil
+        try await checkpoint()
     }
     private func completeModel(tools: [JSONValue], turn: Int) async throws -> ModelReply {
         for attempt in 0...2 {
             do {
                 try Task.checkCancellation()
-                return try await model.complete(history: session.history, system: systemPrompt(), tools: tools)
+                onEvent(.reset)
+                return try await model.complete(history: session.history, system: systemPrompt(), tools: tools, onEvent: onEvent)
             } catch {
                 try Task.checkCancellation()
                 guard attempt < 2, NetworkRecovery.isTransient(error) else { throw error }
@@ -168,11 +224,12 @@ import Foundation
         switch name {
         case "generate_image":
             imageToolUsed = true
+            guard session.uncertainImageRequest != true else { throw FAError("上次生图结果待确认，本次恢复不会自动重复付费请求") }
             guard let images else { throw FAError(imageAvailability.message) }
             guard imageAttempts < 4 else { throw FAError("本轮最多请求 4 张图片，请完成回答；用户可再发消息继续") }
             let prompt = try args.text("prompt", limit: 8000)
             guard imagePrompts.insert(prompt.normalized).inserted else { throw FAError("本轮已经提交过相同画图描述，请使用已有图片或向用户说明失败，不要自动重试") }
-            imageAttempts += 1
+            imageAttempts += 1; session.requestImagePrompts = Array(imagePrompts)
             let generated = try await images.generate(prompt: prompt)
             let path = try workspace.saveImage(generated)
             var message = TranscriptItem(role: "image", text: prompt); message.imagePath = path

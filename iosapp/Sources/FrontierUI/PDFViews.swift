@@ -6,6 +6,8 @@ struct PDFExportButton: View {
     let path: String
     @ViewState<URL?> private var exported: URL?
     @ViewState<Bool> private var busy = false
+    @ViewState<String> private var progress = "正在排版…"
+    @ViewState<Task<Void, Never>?> private var exportTask = nil
     var body: some View {
         #if os(iOS)
         if let exported {
@@ -13,12 +15,13 @@ struct PDFExportButton: View {
         } else {
             Button {
                 busy = true
-                Task { @MainActor in
-                    await Task.yield()
-                    do { exported = try model.exportPDF(path) } catch { model.notice = error.localizedDescription }
-                    busy = false
+                exportTask = Task { @MainActor in
+                    do { exported = try await model.exportPDFAsync(path) { progress = $0 } }
+                    catch is CancellationError {} catch { model.notice = error.localizedDescription }
+                    busy = false; exportTask = nil
                 }
-            } label: { Label(busy ? "正在排版…" : "生成 PDF", systemImage: "doc.richtext") }.font(.subheadline).disabled(busy)
+            } label: { Label(busy ? progress : "生成 PDF", systemImage: "doc.richtext") }.font(.subheadline).disabled(busy)
+            if busy { Button("取消", role: .cancel) { exportTask?.cancel() }.font(.caption) }
         }
         #else
         EmptyView()

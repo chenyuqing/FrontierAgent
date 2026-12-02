@@ -1,5 +1,6 @@
 #if os(iOS)
 import UIKit
+import PDFKit
 import SwiftMath
 
 /// TextKit paginates selectable text; native formula/table attachments stay within margins.
@@ -10,26 +11,7 @@ import SwiftMath
         guard markdown.count <= 100_000 else { throw NSError(domain: "FA.PDF", code: 3, userInfo: [NSLocalizedDescriptionKey: "报告超过 10 万字符，请分段导出 PDF 或分享 Markdown 原文"]) }
         let text = NSMutableAttributedString(string: "")
         for block in RichParser.parse(markdown) {
-            switch block.kind {
-            case .table:
-                for (index, row) in block.rows.enumerated() { text.append(attachment(try tableRow(row, header: index == 0))); text.append(NSAttributedString(string: "\n")) }
-            case .math: text.append(inline(block.text, size: 17, formulaOnly: true)); text.append(NSAttributedString(string: "\n\n"))
-            case .rule: text.append(NSAttributedString(string: "────────────────────────────\n", attributes: [.foregroundColor: UIColor.lightGray]))
-            default:
-                let size: CGFloat
-                let prefix: String
-                switch block.kind {
-                case .heading(let level): size = level == 1 ? 22 : level == 2 ? 18 : 15; prefix = ""
-                case .bullet(let marker, _): size = 13; prefix = marker + " "
-                case .quote: size = 13; prefix = "▎ "
-                default: size = 13; prefix = ""
-                }
-                let value: NSMutableAttributedString
-                if case .code = block.kind { value = NSMutableAttributedString(string: block.text, attributes: [.font: UIFont.monospacedSystemFont(ofSize: 11, weight: .regular)]) }
-                else { value = inline(prefix + block.text, size: size) }
-                if case .heading = block.kind { value.addAttribute(.font, value: UIFont.boldSystemFont(ofSize: size), range: NSRange(location: 0, length: value.length)) }
-                value.append(NSAttributedString(string: "\n\n")); text.append(value)
-            }
+            try append(block, to: text)
         }
         let paragraph = NSMutableParagraphStyle(); paragraph.lineSpacing = 4; paragraph.lineBreakMode = .byWordWrapping
         text.addAttributes([.paragraphStyle: paragraph, .foregroundColor: UIColor.black], range: NSRange(location: 0, length: text.length))
@@ -54,6 +36,81 @@ import SwiftMath
                 "\(index + 1) / \(ranges.count)".draw(at: CGPoint(x: 280, y: 810), withAttributes: [.font: UIFont.systemFont(ofSize: 9), .foregroundColor: UIColor.gray])
             }
         }
+    }
+    private static func append(_ block: RichBlock, to text: NSMutableAttributedString) throws {
+            switch block.kind {
+            case .table:
+                for (index, row) in block.rows.enumerated() { text.append(attachment(try tableRow(row, header: index == 0))); text.append(NSAttributedString(string: "\n")) }
+            case .math: text.append(inline(block.text, size: 17, formulaOnly: true)); text.append(NSAttributedString(string: "\n\n"))
+            case .rule: text.append(NSAttributedString(string: "────────────────────────────\n", attributes: [.foregroundColor: UIColor.lightGray]))
+            default:
+                let size: CGFloat
+                let prefix: String
+                switch block.kind {
+                case .heading(let level): size = level == 1 ? 22 : level == 2 ? 18 : 15; prefix = ""
+                case .bullet(let marker, _): size = 13; prefix = marker + " "
+                case .quote: size = 13; prefix = "▎ "
+                default: size = 13; prefix = ""
+                }
+                let value: NSMutableAttributedString
+                if case .code = block.kind { value = NSMutableAttributedString(string: block.text, attributes: [.font: UIFont.monospacedSystemFont(ofSize: 11, weight: .regular)]) }
+                else { value = inline(prefix + block.text, size: size) }
+                if case .heading = block.kind { value.addAttribute(.font, value: UIFont.boldSystemFont(ofSize: size), range: NSRange(location: 0, length: value.length)) }
+                value.append(NSAttributedString(string: "\n\n")); text.append(value)
+            }
+    }
+    /// Keep UIKit layout on its actor while yielding between blocks, rows and pages.
+    public static func dataAsync(markdown: String, title: String, progress: @escaping @MainActor (String) -> Void = { _ in }) async throws -> Data {
+        guard markdown.count <= 100_000 else { throw NSError(domain: "FA.PDF", code: 3, userInfo: [NSLocalizedDescriptionKey: "报告超过 10 万字符，请分段导出"]) }
+        progress("正在解析报告…")
+        let blocks = await Task.detached(priority: .userInitiated) { RichParser.parse(markdown) }.value
+        let text = NSMutableAttributedString(string: "")
+        for (index, block) in blocks.enumerated() {
+            try Task.checkCancellation()
+            progress("正在排版 \(index + 1)/\(blocks.count) 段")
+            if case .table = block.kind {
+                for (rowIndex, row) in block.rows.enumerated() {
+                    try Task.checkCancellation()
+                    text.append(attachment(try tableRow(row, header: rowIndex == 0))); text.append(NSAttributedString(string: "\n"))
+                    await Task.yield()
+                }
+            } else { try append(block, to: text) }
+            await Task.yield()
+        }
+        let paragraph = NSMutableParagraphStyle(); paragraph.lineSpacing = 4; paragraph.lineBreakMode = .byWordWrapping
+        text.addAttributes([.paragraphStyle: paragraph, .foregroundColor: UIColor.black], range: NSRange(location: 0, length: text.length))
+        let storage = NSTextStorage(attributedString: text), layout = NSLayoutManager()
+        storage.addLayoutManager(layout)
+        var ranges: [NSRange] = []
+        repeat {
+            try Task.checkCancellation()
+            let container = NSTextContainer(size: CGSize(width: width, height: height)); container.lineFragmentPadding = 0
+            layout.addTextContainer(container)
+            let range = layout.glyphRange(for: container)
+            guard range.length > 0 || text.length == 0 else { throw NSError(domain: "FA.PDF", code: 1, userInfo: [NSLocalizedDescriptionKey: "内容无法排版，请导出原文"]) }
+            ranges.append(range)
+            guard ranges.count <= 200 else { throw NSError(domain: "FA.PDF", code: 2, userInfo: [NSLocalizedDescriptionKey: "报告超过 200 页，请分段导出"]) }
+            progress("正在分页 · \(ranges.count) 页"); await Task.yield()
+        } while NSMaxRange(ranges.last!) < layout.numberOfGlyphs
+        let document = PDFDocument()
+        document.documentAttributes = [PDFDocumentAttribute.titleAttribute: title, PDFDocumentAttribute.creatorAttribute: "Frontier Agent"]
+        for (index, range) in ranges.enumerated() {
+            try Task.checkCancellation()
+            progress("正在生成 PDF · \(index + 1)/\(ranges.count) 页")
+            let pageData = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 595, height: 842)).pdfData { context in
+                context.beginPage()
+                ("FA · " + title.prefix(60)).draw(in: CGRect(x: 36, y: 22, width: width, height: 20), withAttributes: [.font: UIFont.systemFont(ofSize: 9), .foregroundColor: UIColor.gray])
+                layout.drawBackground(forGlyphRange: range, at: CGPoint(x: 36, y: 58))
+                layout.drawGlyphs(forGlyphRange: range, at: CGPoint(x: 36, y: 58))
+                "\(index + 1) / \(ranges.count)".draw(at: CGPoint(x: 280, y: 810), withAttributes: [.font: UIFont.systemFont(ofSize: 9), .foregroundColor: UIColor.gray])
+            }
+            guard let page = PDFDocument(data: pageData)?.page(at: 0) else { throw NSError(domain: "FA.PDF", code: 5) }
+            document.insert(page, at: index)
+            await Task.yield()
+        }
+        try Task.checkCancellation()
+        guard let result = document.dataRepresentation() else { throw NSError(domain: "FA.PDF", code: 5) }
+        return result
     }
     private static func inline(_ source: String, size: CGFloat, formulaOnly: Bool = false) -> NSMutableAttributedString {
         let result = NSMutableAttributedString(string: "")

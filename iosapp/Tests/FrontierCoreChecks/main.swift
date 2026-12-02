@@ -185,6 +185,8 @@ let passage = "This is a verified source passage with enough continuous characte
     try await retryChecks(t, store: store)
     try await networkRecoveryChecks(t, store: store)
     try await webChatChecks(t, store: store)
+    try await streamingHTTPChecks(t)
+    try await optimizationChecks(t, root: root)
     try exampleChecks(t)
     try deletionChecks(t, root: store.root)
     print("PASS: \(t.count) native core checks; no external model calls or credentials used.")

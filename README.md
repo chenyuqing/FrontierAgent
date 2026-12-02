@@ -14,12 +14,12 @@ macOS、Windows、Android 和 iOS 客户端、Codex CLI 接入及移动端研究
 
 ## 当前版本
 
-截至 **2026-11-29**，移动端可以独立运行，电脑可以关机；模型服务仍需联网，并由使用者配置接口与密钥。
+移动端可以独立运行，电脑可以关机；模型服务仍需联网，并由使用者配置接口与密钥。
 
 | 平台 | 当前状态 | 最低要求 | 模型调用 |
 | --- | --- | --- | --- |
 | Android | **0.7.0**，原生 Java UI；模拟器验证 | Android 8.0 / API 26，64 位 ARM64 或 x86_64 | Chat Completions / Responses；设备内官方 Codex CLI 0.172.0 |
-| iOS / iPadOS | **0.3.1 (15)**，原生 SwiftUI；iPhone 真机覆盖安装 | iOS 17，ARM64 | Chat Completions、Responses；设备内 Codex CLI 0.130.0 |
+| iOS / iPadOS | **0.4.0 (16)**，原生 SwiftUI；已在 iPhone 12 覆盖安装并启动 | iOS 17，ARM64 | Chat Completions、Responses；设备内 Codex CLI 0.130.0 |
 | macOS | **0.1.1 DMG**，原生 SwiftUI 客户端及 Python 桥接 | Apple Silicon，macOS 14+；另需本机 Python 3.12+ 环境 | 可配置模型；本机 Codex CLI |
 | Windows | **0.2.0 源码 / CI 预览版**，原生 WPF；安装程序 / 便携 ZIP | Windows 10/11 x64；内置 FA、Python、Git/Bash，无需 WSL | 可配置模型；内置 Codex CLI 0.172.0 |
 | 桌面终端 | 上游 TUI + 本分支扩展 | Python 3.12+；macOS / Linux | 可配置模型；独立 `run-codex.sh` 入口 |
@@ -41,7 +41,7 @@ Git 保存源码、构建脚本与验证摘要，Android APK、Mac DMG 和 Windo
 
 两端主要操作已对齐，系统后台能力仍有区别：
 
-| 功能 | Android 0.7.0 | iOS 0.3.1 |
+| 功能 | Android 0.7.0 | iOS 0.4.0 |
 | --- | --- | --- |
 | 深度研究、证据、报告、继续深化 | 支持 | 支持 |
 | 普通对话按需联网 | 支持 FA 搜索与正文读取，直接接口 / CLI 均可调用 | 同左 |

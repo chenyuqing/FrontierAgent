@@ -38,6 +38,10 @@ public struct ResearchSession: Codable, Identifiable, Sendable {
     public var notebook: ResearchNotebook?
     public var running = false
     public var modelIdentity: String?
+    public var pendingTools: PendingToolGroup?
+    public var requestImagePrompts: [String]?
+    public var uncertainImageRequest: Bool?
+    public var checkpointAt: Date?
     public var pendingRequest: String?
     public var pendingRequestStarted: Bool?
     public var retryRequest: String? {
@@ -57,6 +61,7 @@ public struct ConnectionSettings: Codable, Equatable, Sendable {
     public var model = ""
     public var transport = Transport.chatCompletions
     public var effort = ""
+    public var streaming: Bool?
     public init() {}
     public func url() throws -> URL { try Endpoint.model(endpoint, transport: transport) }
 }

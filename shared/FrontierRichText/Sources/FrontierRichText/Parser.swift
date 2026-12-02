@@ -1,7 +1,7 @@
 import Foundation
 
-public struct RichBlock: Identifiable, Equatable {
-    public enum Kind: Equatable { case paragraph, heading(Int), bullet(String, Int), quote, code(String), table, math, rule }
+public struct RichBlock: Identifiable, Equatable, Sendable {
+    public enum Kind: Equatable, Sendable { case paragraph, heading(Int), bullet(String, Int), quote, code(String), table, math, rule }
     public var id: Int
     public var kind: Kind
     public var text: String
@@ -89,7 +89,7 @@ public enum RichParser {
 }
 
 public struct RichInline: Equatable {
-    public enum Kind: Equatable { case text, math, code }
+    public enum Kind: Equatable, Sendable { case text, math, code }
     public var kind: Kind; public var text: String
     // Share delimiter recognition with tables: an unmatched currency sign must not hide a column.
     static func span(_ a: [Character], at i: Int) -> (kind: Kind, start: Int, end: Int, close: Int)? {

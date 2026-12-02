@@ -27,8 +27,17 @@ struct FilesView: View {
     var body: some View {
         List {
             Section {
-                Button { importing = true } label: { Label("导入资料", systemImage: "plus.circle.fill") }.disabled(model.session.running || model.importingFiles).accessibilityIdentifier("importFiles")
-                if model.importingFiles { ProgressView("正在提取资料文字…") }
+                Button { importing = true } label: { Label("导入资料", systemImage: "plus.circle.fill") }.disabled(model.loadingHistory || model.session.running || model.importingFiles).accessibilityIdentifier("importFiles")
+                if model.importingFiles {
+                    ProgressView(value: Double(model.importCompleted), total: Double(max(1, model.importTotal))) { Text(model.importStatus) }
+                    Button("取消导入", role: .cancel) { model.cancelImport() }
+                } else if !model.importResults.isEmpty {
+                    Text(model.importStatus).font(.subheadline)
+                    ForEach(model.importResults) { result in
+                        Label(result.url.lastPathComponent + (result.error.map { "：" + $0 } ?? " · 已导入"), systemImage: result.error == nil ? "checkmark.circle" : "exclamationmark.circle").font(.caption)
+                    }
+                    if model.importResults.contains(where: { $0.error != nil }) { Button("重试未完成的文件") { model.retryFailedImports() }.disabled(model.session.running) }
+                }
             } footer: { Text("文本、Markdown、CSV、JSON 最多 1 MB；PDF 最多 20 MB、200 页，提取文字最多 1 MB。保留原始页码；扫描件需要先做 OCR。") }
             fileSection("导入的资料", prefix: "inputs/", symbol: "doc.text")
             fileSection("报告与生成文件", prefix: "outputs/", symbol: "doc.richtext")
@@ -73,26 +82,26 @@ struct FilesView: View {
 }
 struct BrowserView: View {
     @Bindable var model: AppModel
+    private var reader: WebReader { model.readingBrowser }
     @ViewState<String> private var address = ""
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Image(systemName: "lock").foregroundStyle(.secondary)
                 TextField("输入 HTTPS 来源网址", text: $address).fieldInput().onSubmit(open)
-                if model.browser.busy { ProgressView().controlSize(.small) }
-                Button(action: open) { Image(systemName: "arrow.right.circle.fill").font(.title2).frame(minWidth: 44, minHeight: 44) }.accessibilityLabel("打开网页").disabled(model.session.running || address.trimmed.isEmpty)
+                if reader.busy { ProgressView().controlSize(.small) }
+                Button(action: open) { Image(systemName: "arrow.right.circle.fill").font(.title2).frame(minWidth: 44, minHeight: 44) }.accessibilityLabel("打开网页").disabled(address.trimmed.isEmpty)
             }.padding(.horizontal, 16).background(.bar)
-            if model.session.running { Text("研究正在读取网页。停止任务后可手动浏览。").font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(10).background(FAStyle.fill) }
+            Text("独立浏览，不会改变研究正在读取的页面。").font(.caption).foregroundStyle(.secondary).padding(8)
             ZStack {
-                BrowserSurface(reader: model.browser).allowsHitTesting(!model.session.running)
-                if model.browser.address.isEmpty && !model.browser.busy { ContentUnavailableView("从来源理解答案", systemImage: "globe", description: Text("研究时，这里会展示正在读取的网页。\n你也可以直接打开 HTTPS 资料网址。")).frame(maxWidth: .infinity, maxHeight: .infinity).background(FAStyle.background) }
+                BrowserSurface(reader: reader)
+                if reader.address.isEmpty && !reader.busy { ContentUnavailableView("从来源理解答案", systemImage: "globe", description: Text("打开 HTTPS 资料网址，研究任务可同时继续。")).frame(maxWidth: .infinity, maxHeight: .infinity).background(FAStyle.background) }
             }
-        }.onChange(of: model.browser.address) { _, value in address = value }
-            .onAppear { address = model.browser.address }
+        }.onChange(of: reader.address) { _, value in address = value }
+            .onAppear { address = reader.address }
     }
     private func open() {
-        guard !model.session.running else { return }
-        Task { do { try await model.browser.show(address) } catch { model.notice = safeError(error) } }
+        Task { do { try await reader.show(address) } catch { model.notice = safeError(error) } }
     }
 }
 struct EvidenceView: View {

@@ -37,3 +37,30 @@ import FrontierUI
     }
     print("PASS: 4 in-flight draft preservation checks.")
 }
+
+@MainActor func checkImportAndHistory() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let app = AppModel(root: root, isolated: true)
+    let good = root.appendingPathComponent("good.txt"), missing = root.appendingPathComponent("missing.txt")
+    func waitForImport() async throws {
+        for _ in 0..<500 where app.importingFiles { try await Task.sleep(for: .milliseconds(10)) }
+        guard !app.importingFiles else { throw FAError("导入超时") }
+    }
+    try Data("first".utf8).write(to: good)
+    app.importFiles([missing, good]); try await waitForImport()
+    guard app.files.count == 1, app.importResults.filter({ $0.error != nil }).count == 1 else { throw FAError("部分失败未保留成功项") }
+    try Data("retry".utf8).write(to: missing)
+    app.retryFailedImports(); try await waitForImport()
+    guard app.files.count == 2, app.importResults.count == 2, app.importResults.allSatisfy({ $0.path != nil }) else { throw FAError("重试未正确合并成功项") }
+    let saved = app.session.id
+    app.newSession()
+    guard app.importResults.isEmpty else { throw FAError("新会话显示了旧的导入结果") }
+    try app.renameSession(saved, title: " 已改名 ")
+    guard app.sessions.contains(where: { $0.id == saved && $0.title == "已改名" && $0.state == "草稿" }) else { throw FAError("重命名未更新历史摘要") }
+    app.select(saved)
+    guard app.session.title == "已改名", app.files.count == 2 else { throw FAError("恢复的标题或文件不完整") }
+    app.importFiles([good, missing]); app.cancelImport(); try await waitForImport()
+    guard app.files.count == 2, app.importResults.filter({ $0.error != nil }).count == 2 else { throw FAError("取消导入仍产生了新文件") }
+    print("PASS: 6 batch import, cancellation, retry and history checks.")
+}

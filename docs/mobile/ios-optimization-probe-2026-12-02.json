@@ -1,0 +1,95 @@
+{
+  "date": "2026-12-02",
+  "base_commit": "348803e2ef69e00d93d11fc82badace822ba6102",
+  "host": "Apple M2, macOS arm64, Swift 6.4.2",
+  "configuration": "swiftc -O -swift-version 6; one warm-up and seven repetitions per operation. Simulators were active on the host.",
+  "scope": "Synthetic sessions; freshStoreSummaries constructs a new store and reads its disk index with OS caches warm. Timings exclude UI and network.",
+  "store": [
+    {
+      "freshStoreSummaries": {
+        "maximumMS": 0.158583,
+        "medianMS": 0.131584
+      },
+      "listFullSessions": {
+        "maximumMS": 6.328417,
+        "medianMS": 5.879084
+      },
+      "listSummaries": {
+        "maximumMS": 0.0025,
+        "medianMS": 0.002333
+      },
+      "loadOne": {
+        "maximumMS": 0.906125,
+        "medianMS": 0.52775
+      },
+      "roundsPerSession": 4,
+      "saveCurrent": {
+        "maximumMS": 2.192875,
+        "medianMS": 1.292458
+      },
+      "sessionBytes": 75441,
+      "sessions": 10,
+      "totalBytes": 754410
+    },
+    {
+      "freshStoreSummaries": {
+        "maximumMS": 4.431584,
+        "medianMS": 1.00175
+      },
+      "listFullSessions": {
+        "maximumMS": 370.610125,
+        "medianMS": 356.164417
+      },
+      "listSummaries": {
+        "maximumMS": 0.0585,
+        "medianMS": 0.021792
+      },
+      "loadOne": {
+        "maximumMS": 4.8405,
+        "medianMS": 3.965041
+      },
+      "roundsPerSession": 20,
+      "saveCurrent": {
+        "maximumMS": 4.775292,
+        "medianMS": 3.381875
+      },
+      "sessionBytes": 376377,
+      "sessions": 100,
+      "totalBytes": 37637700
+    },
+    {
+      "freshStoreSummaries": {
+        "maximumMS": 4.758292,
+        "medianMS": 3.666334
+      },
+      "listFullSessions": {
+        "maximumMS": 2112.035584,
+        "medianMS": 1684.857542
+      },
+      "listSummaries": {
+        "maximumMS": 0.155125,
+        "medianMS": 0.137875
+      },
+      "loadOne": {
+        "maximumMS": 16.67625,
+        "medianMS": 3.557625
+      },
+      "roundsPerSession": 20,
+      "saveCurrent": {
+        "maximumMS": 6.547209,
+        "medianMS": 5.177291
+      },
+      "sessionBytes": 376377,
+      "sessions": 500,
+      "totalBytes": 188188500
+    }
+  ],
+  "recovery": {
+    "childExit": 91,
+    "modelVisibleCompletedTools": 2,
+    "outputSurvived": true,
+    "replayDetail": "已保存 outputs/probe.txt（27 字节）",
+    "replaySuccess": true,
+    "savedSuccessfulTools": 1
+  }
+}

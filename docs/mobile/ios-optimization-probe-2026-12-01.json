@@ -1,0 +1,71 @@
+{
+  "date": "2026-12-01",
+  "source_commit": "348803e2ef69e00d93d11fc82badace822ba6102",
+  "host": "Apple M2, macOS arm64, Swift 6.4.2",
+  "configuration": "swiftc -O -swift-version 6; one warm-up and seven measured repetitions per operation",
+  "scope": "Synthetic local sessions only; no network, credentials, physical iOS device, or UI timing",
+  "store": [
+    {
+      "listFullSessions": {
+        "maximumMS": 4.802625,
+        "medianMS": 4.281375
+      },
+      "loadOne": {
+        "maximumMS": 0.377792,
+        "medianMS": 0.370791
+      },
+      "roundsPerSession": 4,
+      "saveCurrent": {
+        "maximumMS": 0.762792,
+        "medianMS": 0.699708
+      },
+      "sessionBytes": 75441,
+      "sessions": 10,
+      "totalBytes": 754410
+    },
+    {
+      "listFullSessions": {
+        "maximumMS": 221.916042,
+        "medianMS": 161.163
+      },
+      "loadOne": {
+        "maximumMS": 1.6205,
+        "medianMS": 1.588125
+      },
+      "roundsPerSession": 20,
+      "saveCurrent": {
+        "maximumMS": 1.595125,
+        "medianMS": 1.548916
+      },
+      "sessionBytes": 376377,
+      "sessions": 100,
+      "totalBytes": 37637700
+    },
+    {
+      "listFullSessions": {
+        "maximumMS": 831.390792,
+        "medianMS": 823.623
+      },
+      "loadOne": {
+        "maximumMS": 2.061875,
+        "medianMS": 1.643792
+      },
+      "roundsPerSession": 20,
+      "saveCurrent": {
+        "maximumMS": 1.659042,
+        "medianMS": 1.501833
+      },
+      "sessionBytes": 376377,
+      "sessions": 500,
+      "totalBytes": 188188500
+    }
+  ],
+  "recovery": {
+    "childExit": 91,
+    "modelVisibleCompletedTools": 0,
+    "outputSurvived": true,
+    "replayDetail": "操作未完成：同名文件已经存在，请选择新文件名",
+    "replaySuccess": false,
+    "savedSuccessfulTools": 1
+  }
+}

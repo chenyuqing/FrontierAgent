@@ -8,7 +8,12 @@ public struct FrontierRootView: View {
     @ViewState<Bool> private var history = false
     @ViewState<Bool> private var evidence = false
     @ViewState<ResearchSource?> private var selectedSource: ResearchSource?
-    @ViewState<ResearchSession?> private var deletingSession: ResearchSession?
+    @ViewState<SessionSummary?> private var deletingSession: SessionSummary?
+    @ViewState<String> private var historyQuery = ""
+    @ViewState<String> private var historyFilter = "全部"
+    @ViewState<SessionSummary?> private var renaming: SessionSummary?
+    @ViewState<String> private var renameText = ""
+    @ViewState<SourceDestination?> private var readingSource: SourceDestination?
     private let compactPreview: Bool
     @Environment(\.scenePhase) private var scenePhase
     #if os(iOS)
@@ -43,11 +48,22 @@ public struct FrontierRootView: View {
                             }
                         }
                     }.navigationTitle("Frontier")
-                        .toolbar { ToolbarItem { Button { model.newSession(); selection = .research } label: { Image(systemName: "square.and.pencil") }.accessibilityLabel("新建研究").disabled(model.session.running) } }
+                        .toolbar { ToolbarItem { Button { model.newSession(); selection = .research } label: { Image(systemName: "square.and.pencil") }.accessibilityLabel("新建研究").disabled(model.session.running || model.importingFiles || model.loadingHistory) } }
                         .safeAreaInset(edge: .bottom) { Button { model.showSettings = true } label: { Label("模型与设置", systemImage: "slider.horizontal.3").frame(maxWidth: .infinity, alignment: .leading).padding() }.buttonStyle(.plain) }
                         .navigationSplitViewColumnWidth(min: 210, ideal: 250, max: 320)
                         .alert("删除对话？", isPresented: deletionPresented) { deletionActions } message: { Text(deletionMessage) }
-                } detail: { NavigationStack { destination(selection) } }
+                } detail: {
+                    GeometryReader { geometry in
+                        HStack(spacing: 0) {
+                            NavigationStack { destination(selection) }.frame(maxWidth: .infinity)
+                            if let source = readingSource {
+                                Divider()
+                                SourceBrowserPanel(url: source.url, close: { readingSource = nil })
+                                    .frame(width: min(420, max(280, geometry.size.width * 0.43)))
+                            }
+                        }
+                    }
+                }
             } else {
                 TabView(selection: $selection) {
                     ForEach(Destination.allCases) { item in
@@ -58,6 +74,9 @@ public struct FrontierRootView: View {
         }
         .tint(FAStyle.accent)
         .sheet(isPresented: $model.showSettings) { SettingsView(model: model) }
+        .sheet(item: Binding(get: { sidebar ? nil : readingSource }, set: { readingSource = $0 })) { source in
+            SourceBrowserPanel(url: source.url, close: { readingSource = nil })
+        }
         .sheet(isPresented: $history) { historyView }
         .sheet(isPresented: $evidence) { EvidenceView(notebook: model.session.notebook, open: { evidence = false; showURL($0) }) }
         .sheet(item: $selectedSource) { source in SourceView(source: source, open: { selectedSource = nil; showURL(source.url) }) }
@@ -79,7 +98,7 @@ public struct FrontierRootView: View {
     @ViewBuilder private func destination(_ item: Destination) -> some View {
         Group {
             switch item {
-            case .research: ResearchView(model: model, showEvidence: { evidence = true })
+            case .research: ResearchView(model: model, showEvidence: { evidence = true }).disabled(model.loadingHistory)
             case .files: FilesView(model: model)
             case .browser: BrowserView(model: model)
             }
@@ -90,25 +109,32 @@ public struct FrontierRootView: View {
         #endif
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
+                if item == .research {
+                    Button { model.persist(); history = true } label: { Image(systemName: "clock.arrow.circlepath") }.accessibilityLabel("研究历史").disabled(model.loadingHistory)
+                }
                 if item == .research && !sidebar {
-                    Button { model.persist(); history = true } label: { Image(systemName: "clock.arrow.circlepath") }.accessibilityLabel("研究历史")
-                    Button { model.newSession() } label: { Image(systemName: "square.and.pencil") }.accessibilityLabel("新建研究").disabled(model.session.running)
+                    Button { model.newSession() } label: { Image(systemName: "square.and.pencil") }.accessibilityLabel("新建研究").disabled(model.session.running || model.importingFiles || model.loadingHistory)
                 }
                 Button { model.showSettings = true } label: { Image(systemName: "slider.horizontal.3") }.accessibilityLabel("模型与设置")
             }
         }
     }
     private func showURL(_ value: String) {
-        guard !model.session.running else { model.notice = "研究正在使用浏览器，请先停止任务后手动浏览"; return }
-        selection = .browser
-        Task { do { try await model.browser.show(value) } catch { model.notice = safeError(error) } }
+        do { readingSource = SourceDestination(url: try Endpoint.web(value).absoluteString) }
+        catch { model.notice = safeError(error) }
+    }
+    private var filteredHistory: [SessionSummary] {
+        model.sessions.filter { (historyFilter == "全部" || $0.state == historyFilter) &&
+            (historyQuery.trimmed.isEmpty || $0.title.localizedStandardContains(historyQuery) || $0.preview.localizedStandardContains(historyQuery)) }
     }
     private var historyView: some View {
         NavigationStack {
-            List(model.sessions) { item in
-                sessionRow(item)
-            }.overlay { if model.sessions.isEmpty { ContentUnavailableView("还没有研究记录", systemImage: "clock", description: Text("你的研究会自动保存在设备上。")) } }
-                .navigationTitle("研究历史").toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { history = false } } }
+            List {
+                Picker("状态", selection: $historyFilter) { ForEach(["全部", "完成", "中断", "草稿"], id: \.self) { Text($0).tag($0) } }.pickerStyle(.segmented)
+                ForEach(filteredHistory) { item in sessionRow(item) }
+                if filteredHistory.isEmpty && !model.sessions.isEmpty { Text("没有匹配的记录").foregroundStyle(.secondary) }
+            }.searchable(text: $historyQuery, prompt: "搜索标题或摘要").overlay { if model.sessions.isEmpty { ContentUnavailableView("还没有研究记录", systemImage: "clock", description: Text("你的研究会自动保存在设备上。")) } }
+                .navigationTitle("研究历史").toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { history = false }.accessibilityIdentifier("closeHistory") } }
                 .alert("删除对话？", isPresented: deletionPresented) { deletionActions } message: { Text(deletionMessage) }
         }.frame(minWidth: 280, minHeight: 400)
     }
@@ -126,13 +152,14 @@ public struct FrontierRootView: View {
             deletingSession = nil
         }.accessibilityIdentifier("confirmDeleteSession")
     }
-    private func sessionRow(_ item: ResearchSession) -> some View {
+    private func sessionRow(_ item: SessionSummary) -> some View {
         HStack(spacing: 8) {
             Button { model.select(item.id); history = false; selection = .research } label: {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(item.title).foregroundStyle(.primary).lineLimit(2)
                     HStack {
                         Text(item.updatedAt, style: .date)
+                        Text("· " + item.state)
                         if model.session.id == item.id { Text("· 当前对话") }
                     }.font(.caption).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
@@ -141,7 +168,15 @@ public struct FrontierRootView: View {
                 Image(systemName: "trash").frame(width: 44, height: 44)
             }.buttonStyle(.borderless).accessibilityLabel("删除对话：" + item.title)
                 .accessibilityIdentifier("deleteSession-" + item.id.uuidString)
-        }.disabled(model.session.running)
+        }.disabled(model.session.running || model.importingFiles || model.loadingHistory)
+            .contextMenu {
+                Button("重命名", systemImage: "pencil") { renameText = item.title; renaming = item }
+            }
+            .alert("重命名研究", isPresented: Binding(get: { renaming?.id == item.id }, set: { if !$0 { renaming = nil } })) {
+                TextField("标题", text: $renameText)
+                Button("取消", role: .cancel) { renaming = nil }
+                Button("保存") { do { try model.renameSession(item.id, title: renameText) } catch { model.notice = safeError(error) }; renaming = nil }
+            }
     }
 }
 
@@ -169,6 +204,12 @@ private struct ResearchView: View {
                             if group.steps { StepGroup(items: group.items, model: model) } else if let item = group.items.first { message(item) }
                         }.id(group.id).modifier(ConversationMessageTracking(id: group.id))
                     }
+                    if !model.streamedText.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Label(model.session.mode == .research ? "研究过程 · 尚未复核" : "正在回答", systemImage: "text.bubble").font(.caption).foregroundStyle(.secondary)
+                            MarkdownView(text: model.streamedText)
+                        }.accessibilityIdentifier("streamedReply")
+                    }
                     if model.session.running {
                         HStack(alignment: .top, spacing: 10) {
                             ProgressView().controlSize(.small)
@@ -190,6 +231,17 @@ private struct ResearchView: View {
             Label("FRONTIER AGENT", systemImage: "sparkle").font(.caption.weight(.semibold)).tracking(2).foregroundStyle(FAStyle.accent)
             Text("让好奇心，\n走得更远。").font(.system(.largeTitle, design: .serif, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
             Text("从一个问题出发，追溯来源、核对证据，留下值得信任的答案。").font(.body).foregroundStyle(.secondary).lineSpacing(4)
+            VStack(alignment: .leading, spacing: 12) {
+                Label(model.hasConfiguredModel ? "模型已配置" : "先连接一个模型", systemImage: model.hasConfiguredModel ? "checkmark.circle" : "1.circle").font(.headline)
+                if !model.hasConfiguredModel {
+                    Text("填写接口地址和密钥，选择模型后即可开始。连接测试由你主动发起。").font(.subheadline).foregroundStyle(.secondary)
+                    Button("配置模型") { model.showSettings = true }.buttonStyle(.borderedProminent)
+                } else {
+                    Button("测试当前模型的工具调用") { model.testConnection(group: model.configuration.chat, key: model.key) }.disabled(model.connectionBusy)
+                    if !model.testResult.isEmpty { Text(model.testResult).font(.caption).foregroundStyle(.secondary) }
+                    Button("试一个短任务") { model.session.mode = .chat; model.session.draft = "请用三句话介绍你能怎样帮助我阅读和核对资料。" }.disabled(model.connectionBusy)
+                }
+            }.padding(16).background(FAStyle.card, in: RoundedRectangle(cornerRadius: 16))
             VStack(alignment: .leading, spacing: 10) {
                 Text("试试这些问题").font(.headline)
                 Text("参考 Apodex 研究示例 · 推荐深度研究").font(.caption).foregroundStyle(.secondary)
@@ -265,6 +317,8 @@ private struct ResearchView: View {
     }
     private var composer: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if model.loadingHistory { ProgressView("正在载入研究记录…").font(.caption) }
+            if model.session.running || model.canRetry { TaskSummaryView(model: model) }
             HStack(spacing: 16) {
                 Menu {
                     Picker("工作方式", selection: $model.session.mode) { ForEach(WorkMode.allCases, id: \.self) { Text($0.title + " · " + $0.detail).tag($0) } }
@@ -289,7 +343,7 @@ private struct ResearchView: View {
             }
             HStack(alignment: .bottom, spacing: 12) {
                 TextField(model.session.notebook == nil ? "想研究什么？" : "补充问题，或输入“继续”…", text: $model.session.draft, axis: .vertical)
-                    .textFieldStyle(.plain).lineLimit(1...6).focused($composing).padding(.vertical, 11).accessibilityIdentifier("researchInput")
+                    .disabled(model.loadingHistory).textFieldStyle(.plain).lineLimit(1...6).focused($composing).padding(.vertical, 11).accessibilityIdentifier("researchInput")
                 if model.session.running {
                     Button { model.stop() } label: { Image(systemName: "stop.fill").frame(width: 44, height: 44).background(FAStyle.fill, in: Circle()) }.buttonStyle(.plain).accessibilityLabel("停止研究")
                 } else {
@@ -317,7 +371,7 @@ private struct StepGroup: View {
                                     HStack {
                                         Button("重新查找并继续") { model.continueAfterFailure(item, alternate: false) }
                                         if item.toolName != "read_file" { Button("换来源继续") { model.continueAfterFailure(item, alternate: true) } }
-                                    }.buttonStyle(.bordered).disabled(model.session.running)
+                                    }.buttonStyle(.bordered).disabled(model.session.running || model.importingFiles || model.loadingHistory)
                                     Text("保留已有证据，交给模型继续处理此处失败；运行中请先停止任务。").font(.caption2).foregroundStyle(.secondary)
                                 }
                             }.padding(.top, 8)
