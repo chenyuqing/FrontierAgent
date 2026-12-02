@@ -16,7 +16,7 @@ def main() -> None:
     build = root / "app/build/core-tests"
     build.mkdir(parents=True, exist_ok=True)
     main_java = root / "app/src/main/java/ai/frontier/mobile"
-    sources = [main_java / f"{name}.java" for name in ("Endpoint", "Workspace", "CancellableModel", "ModelClient", "AgentEngine", "CodexReply", "CodexNetwork", "ResearchState", "ProviderHttp", "ModelGroup", "SessionRecovery", "ResearchExample", "SessionDeletion", "NetworkRecovery", "WebPages", "FathomSearch")]
+    sources = [main_java / f"{name}.java" for name in ("Endpoint", "Workspace", "CancellableModel", "ModelClient", "StreamReply", "AgentEngine", "CodexReply", "CodexNetwork", "ResearchState", "ProviderHttp", "ModelGroup", "SessionRecovery", "ResearchExample", "SessionDeletion", "NetworkRecovery", "WebPages", "FathomSearch")]
     sources.extend(sorted((root / "app/src/test/java").rglob("*.java")))
     subprocess.run([str(Path(args.jdk) / "bin/javac"), "-encoding", "UTF-8", "-cp", args.json_jar,
                     "-d", str(build), *map(str, sources)], check=True)

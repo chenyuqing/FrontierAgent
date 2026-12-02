@@ -19,10 +19,28 @@ public final class ModelClient implements CancellableModel {
         this.key=key.trim();this.model=model.trim();this.effort=effort;this.responses=responses;
         if(this.key.isEmpty()||this.model.isEmpty())throw new IllegalArgumentException("请填写模型名称和 API Key");
     }
+    private java.util.function.Consumer<String> preview;
+    private boolean useStreaming = true;
+    void onPreview(java.util.function.Consumer<String> listener) { preview = listener; }
     @Override public JSONObject chat(JSONArray messages, JSONArray tools) throws Exception {
         JSONObject payload=payload(model,messages,tools,effort,responses);
-        String body=new String(http.request(endpoint,key,payload,2_097_152),StandardCharsets.UTF_8);
-        return responses ? decodeResponses(body) : decodeResponse(body);
+        if (preview != null && useStreaming) payload.put("stream", true);
+        try {
+            try { return request(payload); }
+            catch (ProviderHttp.Rejected rejected) {
+                if (!payload.optBoolean("stream") || (rejected.code != 400 && rejected.code != 422)) throw rejected;
+                useStreaming = false;
+                return request(payload.put("stream", false));
+            }
+        } finally { if (preview != null) preview.accept(""); }
+    }
+    private JSONObject request(JSONObject payload) throws Exception {
+        return http.read(endpoint, key, payload, 2_097_152, (input, type) -> {
+                if (type.split(";", 2)[0].trim().equalsIgnoreCase("text/event-stream"))
+                    return StreamReply.read(input, responses, preview == null ? ignored -> {} : preview);
+                String body = readBounded(input, 2_097_152);
+                return responses ? decodeResponses(body) : decodeResponse(body);
+        });
     }
     static JSONObject payload(String model,JSONArray messages,JSONArray tools,String effort,boolean responses) throws Exception {
         JSONObject p=new JSONObject().put("model",model).put("stream",false);
@@ -30,12 +48,17 @@ public final class ModelClient implements CancellableModel {
         JSONArray input=new JSONArray(), functions=new JSONArray();
         for(int i=0;i<messages.length();i++){
             JSONObject m=messages.getJSONObject(i);String role=m.optString("role");
+            JSONArray items = m.optJSONArray("_response_items");
+            if (items != null && role.equals("assistant")) {
+                for (int j = 0; j < items.length(); j++) input.put(items.get(j));
+                continue;
+            }
             if(role.equals("tool")){input.put(new JSONObject().put("type","function_call_output").put("call_id",m.getString("tool_call_id")).put("output",contentText(m)));continue;}
             String text=contentText(m);if(!text.isEmpty())input.put(new JSONObject().put("role",role).put("content",text));
             JSONArray calls=m.optJSONArray("tool_calls");if(calls!=null)for(int j=0;j<calls.length();j++){JSONObject c=calls.getJSONObject(j),f=c.getJSONObject("function");input.put(new JSONObject().put("type","function_call").put("call_id",c.getString("id")).put("name",f.getString("name")).put("arguments",f.getString("arguments")));}
         }
         for(int i=0;i<tools.length();i++){JSONObject f=new JSONObject(tools.getJSONObject(i).getJSONObject("function").toString());f.put("type","function").put("strict",false);functions.put(f);}
-        p.put("input",input).put("max_output_tokens",4096).put("store",false);
+        p.put("input",input).put("max_output_tokens",4096).put("store",false).put("include",new JSONArray().put("reasoning.encrypted_content"));
         if(functions.length()>0)p.put("tools",functions).put("tool_choice","auto");
         if(!effort.isEmpty())p.put("reasoning",new JSONObject().put("effort",effort));return p;
     }
@@ -48,7 +71,7 @@ public final class ModelClient implements CancellableModel {
             if(type.equals("function_call"))calls.put(new JSONObject().put("id",item.getString("call_id")).put("type","function").put("function",new JSONObject().put("name",item.getString("name")).put("arguments",item.getString("arguments"))));
             if(type.equals("message")){JSONArray blocks=item.optJSONArray("content");if(blocks!=null)for(int j=0;j<blocks.length();j++){JSONObject b=blocks.getJSONObject(j);if(b.optString("type").equals("output_text") && b.opt("text") instanceof String)text.append(b.getString("text"));else if(b.optString("type").equals("refusal") && b.opt("refusal") instanceof String)text.append(b.getString("refusal"));}}
         }
-        return normalizeReply(new JSONObject().put("content",text.toString()).put("tool_calls",calls));
+        return normalizeReply(new JSONObject().put("content",text.toString()).put("tool_calls",calls).put("_response_items", output));
     }
     public void cancel(){http.cancel();}
 

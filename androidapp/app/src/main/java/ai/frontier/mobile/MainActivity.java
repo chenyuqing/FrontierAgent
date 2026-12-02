@@ -69,7 +69,7 @@ public final class MainActivity extends Activity {
             displayedSession = saved.getString("session", "");
         }
         build();
-        app.subscribe(listener);
+        app.subscribe(listener); app.onPreview(this::refreshPreview);
         refresh();
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 20);
@@ -82,7 +82,7 @@ public final class MainActivity extends Activity {
         out.putStringArrayList("expanded", new java.util.ArrayList<>(expandedGroups)); out.putString("session", displayedSession);
     }
     @Override protected void onDestroy() {
-        app.unsubscribe(listener);
+        app.unsubscribe(listener); app.onPreview(null);
         if (modelLookup != null) modelLookup.cancel();
         if (connectionProbe != null) connectionProbe.cancel();
         providerWorker.shutdownNow();
@@ -91,7 +91,7 @@ public final class MainActivity extends Activity {
     }
     private boolean foreground;
     @Override protected void onResume() { super.onResume(); foreground = true; updateScreenAwake(); }
-    @Override protected void onPause() { foreground = false; updateScreenAwake(); super.onPause(); }
+    @Override protected void onPause() { app.flushDraft(); foreground = false; updateScreenAwake(); super.onPause(); }
     private void updateScreenAwake() {
         if (foreground && app != null && app.keepsScreenAwake()) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -193,6 +193,8 @@ public final class MainActivity extends Activity {
             if (width > 0 && params.width != width) { params.width = width; content.setLayoutParams(params); }
         });
         if (!wide) { divider(root); root.addView(navigation); }
+        partial = text("", 14, INK); partial.setMaxLines(4); partial.setGravity(Gravity.BOTTOM);
+        partial.setPadding(dp(8), dp(4), dp(8), dp(4)); content.addView(partial); refreshPreview();
         state = text("", 11, MUTED);
         showTab(currentTab);
     }
@@ -256,6 +258,8 @@ public final class MainActivity extends Activity {
         researchActions = row(); researchActions.setGravity(Gravity.END);
         continueResearch = button("继续深化  →", v -> { input.setText("请在已有研究和证据基础上继续深化："); input.requestFocus(); input.setSelection(input.length()); });
         researchActions.addView(continueResearch); content.addView(researchActions);
+        partial = text("", 14, INK); partial.setMaxLines(4); partial.setGravity(Gravity.BOTTOM);
+        partial.setPadding(dp(8), dp(4), dp(8), dp(4)); content.addView(partial); refreshPreview();
         state = text("", 11, MUTED); state.setSingleLine(true); state.setEllipsize(android.text.TextUtils.TruncateAt.END); state.setPadding(dp(4), dp(4), 0, dp(6)); content.addView(state);
         switchModel = button("选择模型 ▾", v -> switchModel()); switchModel.setTag("switch-model"); switchModel.setSingleLine(true); switchModel.setEllipsize(android.text.TextUtils.TruncateAt.END); content.addView(switchModel);
         retryRequest = button("重试上次请求", v -> { try { app.retry(); refresh(); } catch (Exception e) { error(e); } });
@@ -269,7 +273,7 @@ public final class MainActivity extends Activity {
         input.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         input.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            public void onTextChanged(CharSequence s, int start, int before, int count) { app.draft = s.toString(); }
+            public void onTextChanged(CharSequence s, int start, int before, int count) { app.setDraft(s.toString()); }
             public void afterTextChanged(Editable e) {}
         });
         writing.addView(input, new LinearLayout.LayoutParams(0, -2, 1));
@@ -289,6 +293,12 @@ public final class MainActivity extends Activity {
         displayedCount = -1;
     }
 
+    private TextView partial;
+    private void refreshPreview() {
+        if (partial == null || !"对话".equals(currentTab)) return;
+        String text = app.preview();
+        partial.setText(text); partial.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
+    }
     private boolean lastRenderedBusy;
     private void refresh() {
         updateScreenAwake();
@@ -707,7 +717,7 @@ public final class MainActivity extends Activity {
                         String path = workspace.importText(inputName + (pdf ? ".txt" : ""), bytes);
                         app.main.post(() -> {
                             if (!isDestroyed()) {
-                                if (sessionID.equals(app.snapshot().optString("id"))) { app.draft = "请阅读 " + path + "，"; showTab("对话"); }
+                                if (sessionID.equals(app.snapshot().optString("id"))) { app.setDraft("请阅读 " + path + "，"); showTab("对话"); }
                                 toast("已导入 " + path + (pdf ? "（已保留页码，未识别图片）" : ""));
                             }
                         });

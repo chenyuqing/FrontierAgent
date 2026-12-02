@@ -8,7 +8,9 @@ import java.util.concurrent.CancellationException;
 /** Android implementation of FA's observe → act → inspect loop. No desktop process. */
 public final class AgentEngine {
     public interface Model { JSONObject chat(JSONArray messages, JSONArray tools) throws Exception; }
-    public interface Tools { String execute(String name, JSONObject args) throws Exception; default String imageAvailability() { return "你没有设置生图模型。请在“模型与设置”中添加并启用生图模型组。"; } }
+    public interface Tools { String execute(String name, JSONObject args) throws Exception; default JSONObject prepare(String name, JSONObject args, ResearchState notebook) throws Exception { return new JSONObject(); }
+        default Tools recovering(JSONObject intent) { return this; }
+        default String imageAvailability() { return "你没有设置生图模型。请在“模型与设置”中添加并启用生图模型组。"; } }
     public interface Observer {
         void status(String message);
         void message(String role, String content);
@@ -17,6 +19,17 @@ public final class AgentEngine {
         default void toolResult(String name, JSONObject args, String result, boolean success) {}
         default void timedToolResult(String name, JSONObject args, String result, boolean success, long elapsedMs) { toolResult(name, args, result, success); }
         default void researchState(JSONObject state) throws Exception {}
+        default JSONObject pending() throws Exception { return null; }
+        default void journal(JSONObject group) throws Exception {}
+        default void result(JSONObject group, JSONObject state, String name, JSONObject args, String text, boolean success, long ms) throws Exception {
+            journal(group);
+            if (state != null) researchState(state);
+            timedToolResult(name, args, text, success, ms);
+        }
+        default void commitGroup(JSONArray history) throws Exception { checkpoint(history); journal(null); }
+        default void finish(JSONArray history, String text) throws Exception {
+            commitGroup(history); message("assistant", text); completed();
+        }
         default void completed() throws Exception {}
     }
     public static final int MAX_TURNS = 16;
@@ -40,8 +53,9 @@ public final class AgentEngine {
              String prompt, boolean research, ResearchState notebook, boolean resuming, boolean preferWeb) throws Exception {
         if (notebook != null) research = !notebook.documentsOnly();
         JSONArray history = new JSONArray(previous.toString());
+        JSONObject group = resuming ? observer.pending() : null;
         // Trim only at user-turn boundaries, retaining complete assistant/tool groups.
-        while (history.toString().length() > MAX_HISTORY_CHARS && history.length() > 1) {
+        while (!resuming && history.toString().length() > MAX_HISTORY_CHARS && history.length() > 1) {
             int next = 1;
             while (next < history.length() && !"user".equals(history.getJSONObject(next).optString("role"))) next++;
             if (next == history.length()) { history = new JSONArray(); break; }
@@ -52,17 +66,33 @@ public final class AgentEngine {
         if (!resuming || !SessionRecovery.hasLastUser(history, prompt)) history.put(new JSONObject().put("role", "user").put("content", prompt));
         observer.checkpoint(history);
         int maxTurns = notebook == null ? MAX_TURNS : ResearchState.MAX_TURNS, bareReplies = 0;
-        if (notebook != null) { notebook.resume(); observer.researchState(notebook.snapshot()); }
+        if (notebook != null && group == null) { notebook.resume(); observer.researchState(notebook.snapshot()); }
         boolean imageUsed = false, imageCorrection = false;
         boolean webAttempted = false, webCorrected = false;
         int imageAttempts = 0; java.util.Set<String> imagePrompts = new java.util.HashSet<>();
+        boolean uncertainImage = false;
+        // Rebuild this request's limits across persisted rounds.
+        for (int i = history.length() - 1; i >= 0; i--) {
+            JSONObject message = history.getJSONObject(i);
+            if ("user".equals(message.optString("role"))) break;
+            if ("tool".equals(message.optString("role")) && message.optString("content").equals(IMAGE_UNKNOWN)) uncertainImage = true;
+            JSONArray prior = message.optJSONArray("tool_calls");
+            if (prior != null) for (int j = 0; j < prior.length(); j++) {
+                JSONObject f = prior.getJSONObject(j).getJSONObject("function");
+                if ("generate_image".equals(f.optString("name"))) {
+                    imageUsed = true; imageAttempts++;
+                    JSONObject a = parseArgs(f);
+                    imagePrompts.add(normalizedPrompt(a));
+                }
+            }
+        }
         for (int turn = 0; turn < maxTurns; turn++) {
             checkCancelled(observer);
             observer.status((notebook == null ? "正在思考 · " : "深度研究 · ") + (turn + 1) + "/" + maxTurns);
             JSONArray request = new JSONArray().put(new JSONObject().put("role", "system")
                     .put("content", systemPrompt(research, preferWeb || notebook != null) + "\n导入 PDF 的文字层保存在 inputs/*.pdf.txt，引用应注明原始页码；无文字页标记不是证据。outputs/*.pdf 是导出副本，读取原 Markdown 报告。\n生图状态：" + tools.imageAvailability() + "。需要图片、封面、海报、插图时使用 generate_image，不要在未检查配置前说不能生图。可根据上下文自行整理提示；普通问答不强制配图。生成图片不能作为研究事实证据。" + (notebook == null ? "" : "\n" + ResearchState.instructions())));
             if (notebook != null) {
-                notebook.turn();
+                if (group == null) notebook.turn();
                 request.put(new JSONObject().put("role", "system").put("content", notebook.context()));
                 if (turn >= maxTurns - 4) request.put(new JSONObject().put("role", "system").put("content",
                         "本次研究剩余 " + (maxTurns - turn) + " 轮。请复核并完成报告；无法补齐的内容必须明确记为资料局限，不能编造。"));
@@ -78,7 +108,8 @@ public final class AgentEngine {
             for (int i = start; i < history.length(); i++) request.put(history.get(i));
             JSONArray available = schemas(research);
             if (notebook != null) { JSONArray extra = ResearchState.schemas(); for (int i = 0; i < extra.length(); i++) available.put(extra.get(i)); }
-            JSONObject reply = ModelClient.normalizeReply(NetworkRecovery.complete(model, request, available, observer));
+            JSONObject reply = group == null ? ModelClient.normalizeReply(NetworkRecovery.complete(model, request, available, observer))
+                    : group.getJSONObject("assistant");
             checkCancelled(observer);
             String content = ModelClient.contentText(reply);
             JSONArray calls = reply.optJSONArray("tool_calls");
@@ -101,12 +132,12 @@ public final class AgentEngine {
             JSONObject assistant = new JSONObject().put("role", "assistant")
                     .put("content", content.isEmpty() ? JSONObject.NULL : content);
             // Keep provider reasoning metadata for the next tool turn, without rendering it.
-            for (String field : new String[]{"reasoning_content", "reasoning", "reasoning_details"}) {
+            for (String field : new String[]{"reasoning_content", "reasoning", "reasoning_details", "_response_items"}) {
                 if (reply.has(field) && !reply.isNull(field)) assistant.put(field, reply.get(field));
             }
             if (calls != null && calls.length() > 0) assistant.put("tool_calls", calls);
             history.put(assistant);
-            if (!content.trim().isEmpty() && (notebook == null || calls != null && calls.length() > 0)) {
+            if (group == null && !content.trim().isEmpty() && calls != null && calls.length() > 0) {
                 observer.message(notebook == null ? "assistant" : "activity", content);
             }
             if (calls == null || calls.length() == 0) {
@@ -121,23 +152,55 @@ public final class AgentEngine {
                             "这是深度研究任务，普通文字不会结束研究。请根据当前研究状态调用 research_plan、检索/证据工具、review_research 或 finalize_answer。"));
                     observer.checkpoint(history); continue;
                 }
-                observer.checkpoint(history);
-                observer.completed();
+                observer.finish(history, content);
                 observer.status("已完成");
                 return;
             }
             bareReplies = 0;
+            if (group == null) {
+                java.util.HashSet<String> ids = new java.util.HashSet<>();
+                for (int i = 0; i < calls.length(); i++) {
+                    JSONObject call = calls.getJSONObject(i);
+                    if (call.getString("id").isEmpty() || !ids.add(call.getString("id"))) throw new java.io.IOException("模型返回了无效的工具编号");
+                    call.getJSONObject("function").getString("name");
+                }
+                group = new JSONObject().put("assistant", assistant).put("results", new JSONArray());
+                if (notebook != null) group.put("notebook", notebook.snapshot());
+                observer.journal(group);
+            }
+            JSONArray results = group.getJSONArray("results");
             for (int i = 0; i < calls.length(); i++) {
                 JSONObject call = calls.getJSONObject(i);
                 JSONObject function = call.getJSONObject("function");
                 String name = function.getString("name");
+                if (i < results.length()) {
+                    JSONObject recorded = results.getJSONObject(i);
+                    history.put(recorded);
+                    if (name.equals("generate_image")) {
+                        imageUsed = true; imageAttempts++; imagePrompts.add(normalizedPrompt(parseArgs(function)));
+                        if (recorded.optString("content").equals(IMAGE_UNKNOWN)) uncertainImage = true;
+                    }
+                    if (name.equals("web_open") || name.equals("web_search")) webAttempted = true;
+                    continue;
+                }
+                boolean interrupted = group.has("started");
+                if (!interrupted) {
+                    JSONObject intent = tools.prepare(name, parseArgs(function), notebook);
+                    group.put("started", intent).put("time", java.time.Instant.now().toString());
+                    observer.journal(group);
+                }
+                Tools executor = interrupted ? tools.recovering(group.getJSONObject("started")) : tools;
                 long began = System.nanoTime();
                 String result;
                 String displayResult = null;
                 JSONObject args = new JSONObject();
                 boolean success = false;
                 boolean readStarted = false;
-                if (observer.cancelled() || Thread.currentThread().isInterrupted()) {
+                if (name.equals("generate_image") && (interrupted || uncertainImage)) {
+                    uncertainImage = imageUsed = true;
+                    args = parseArgs(function);
+                    result = IMAGE_UNKNOWN;
+                } else if (observer.cancelled() || Thread.currentThread().isInterrupted()) {
                     result = "用户已停止任务，工具未执行。";
                 } else {
                     observer.status(toolLabel(name));
@@ -150,7 +213,7 @@ public final class AgentEngine {
                         if (name.equals("generate_image")) {
                             imageUsed = true;
                             if (!tools.imageAvailability().startsWith("可用")) throw new java.io.IOException(tools.imageAvailability());
-                            String normalized = args.optString("prompt").trim().replaceAll("\\s+", " ").toLowerCase(java.util.Locale.ROOT);
+                            String normalized = normalizedPrompt(args);
                             if (++imageAttempts > 4) throw new java.io.IOException("本轮生图达到 4 次上限");
                             if (!imagePrompts.add(normalized)) throw new java.io.IOException("本轮已尝试相同生图描述，不重复请求");
                         }
@@ -159,7 +222,7 @@ public final class AgentEngine {
                             notebook.beforeRead(name, args); readStarted = true;
                         }
                         if (name.equals("web_search") || name.equals("web_open")) webAttempted = true;
-                        result = notebook != null && notebook.handles(name) ? notebook.execute(name, args, tools) : tools.execute(name, args);
+                        result = notebook != null && notebook.handles(name) ? notebook.execute(name, args, executor, group.getString("time")) : executor.execute(name, args);
                         if (result == null) {
                             throw new java.io.IOException("工具没有返回可读取的内容，请重试");
                         }
@@ -167,32 +230,42 @@ public final class AgentEngine {
                         if (notebook != null && readStarted) result = notebook.observe(name, args, result, true);
                         success = true;
                     } catch (InterruptedException | CancellationException e) {
-                        result = "用户已停止任务，操作可能未完成。";
+                        if (name.equals("generate_image")) uncertainImage = true;
+                        result = name.equals("generate_image") ? IMAGE_UNKNOWN : "用户已停止任务，操作可能未完成。";
                         Thread.currentThread().interrupt();
                     } catch (Exception e) {
-                        result = "工具未完成：" + safeError(e);
+                        if (name.equals("generate_image") && NetworkRecovery.recoverable(e)) uncertainImage = true;
+                        result = uncertainImage && name.equals("generate_image") ? IMAGE_UNKNOWN : "工具未完成：" + safeError(e);
                     }
                 }
                 if (notebook != null) {
                     if (readStarted && !success) notebook.observe(name, args, result, false);
-                    observer.researchState(notebook.snapshot());
+                    group.put("notebook", notebook.snapshot());
                 }
-                observer.timedToolResult(name, args, success && displayResult != null ? displayResult : result, success, (System.nanoTime() - began) / 1_000_000);
-                history.put(new JSONObject().put("role", "tool").put("tool_call_id", call.getString("id"))
-                        .put("content", result.length() > 24_000 ? result.substring(0, 24_000) + "\n[结果截断]" : result));
+                JSONObject record = new JSONObject().put("role", "tool").put("tool_call_id", call.getString("id"))
+                        .put("content", result.length() > 24_000 ? result.substring(0, 24_000) + "\n[结果截断]" : result);
+                history.put(record); results.put(record); group.remove("started");
+                observer.result(group, group.optJSONObject("notebook"), name, args, success && displayResult != null ? displayResult : result,
+                        success, (System.nanoTime() - began) / 1_000_000);
             }
-            observer.checkpoint(history); // Never persist unmatched tool calls.
             if (notebook != null && notebook.done()) {
-                observer.message("assistant", notebook.report() + "\n\n报告文件：`" + notebook.snapshot().getString("report_path") + "`，可在文件页导出。");
-                observer.completed();
+                observer.finish(history, notebook.report() + "\n\n报告文件：`" + notebook.snapshot().getString("report_path") + "`，可在文件页导出。");
                 observer.status(notebook.snapshot().optString("phase").equals("limited") ? "已生成受限报告" : "研究报告已完成"); return;
             }
+            observer.commitGroup(history); group = null;
         }
         if (notebook != null) { notebook.pause("达到本次研究轮数上限"); observer.researchState(notebook.snapshot()); }
         observer.message("notice", "本次已达到 " + maxTurns + " 轮工作上限。已保存过程" + (notebook != null ? "和研究证据，尚未完成报告。" : "。") + "你可以补充要求继续。");
         observer.status("已达到本次工作上限");
     }
 
+    static final String IMAGE_UNKNOWN = "生图请求的结果未知，请先检查图片和服务端记录。本次重试已阻止再次提交生图。";
+    private static JSONObject parseArgs(JSONObject function) {
+        try { return new JSONObject(function.getString("arguments")); } catch (Exception ignored) { return new JSONObject(); }
+    }
+    private static String normalizedPrompt(JSONObject args) {
+        return args.optString("prompt").trim().replaceAll("\\s+", " ").toLowerCase(java.util.Locale.ROOT);
+    }
     private static void checkCancelled(Observer observer) throws InterruptedException {
         if (observer.cancelled() || Thread.currentThread().isInterrupted()) throw new InterruptedException();
     }

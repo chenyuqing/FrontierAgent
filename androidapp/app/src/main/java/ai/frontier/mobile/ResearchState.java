@@ -55,12 +55,15 @@ final class ResearchState {
     private void changed() throws Exception { data.put("version", data.optInt("version") + 1); data.put("phase", "collecting"); }
 
     String execute(String name, JSONObject args, AgentEngine.Tools tools) throws Exception {
+        return execute(name, args, tools, Instant.now().toString());
+    }
+    String execute(String name, JSONObject args, AgentEngine.Tools tools, String timestamp) throws Exception {
         return switch (name) {
             case "research_plan" -> plan(args);
             case "extend_research" -> extend(args);
             case "record_evidence" -> note(args);
             case "review_research" -> review(args);
-            case "finalize_answer" -> finish(args, tools);
+            case "finalize_answer" -> finish(args, tools, timestamp);
             default -> throw new IOException("未知研究工具");
         };
     }
@@ -247,7 +250,7 @@ final class ResearchState {
         return status.equals("needs_more") ? "已记录缺口，请继续检索和记录证据，然后重新复核。" : "复核记录已保存；请通过 finalize_answer 提交带 [S编号] 引用的完整报告。";
     }
 
-    private String finish(JSONObject args, AgentEngine.Tools tools) throws Exception {
+    private String finish(JSONObject args, AgentEngine.Tools tools, String completedAt) throws Exception {
         JSONObject review = data.getJSONObject("review");
         String status = review.optString("status");
         if ((!status.equals("ready") && !status.equals("limited")) || review.optInt("version", -1) != data.optInt("version")) {
@@ -313,7 +316,7 @@ final class ResearchState {
             tools.execute("write_file", new JSONObject().put("path", path).put("content", report.toString()));
             data.put("report_path", path).put("report", report.toString()).put("export_version", data.optInt("version"));
         }
-        String evidence = stem + "-sources.json", completedAt = Instant.now().toString();
+        String evidence = stem + "-sources.json";
         if (!data.has("evidence_path")) {
             JSONObject exported = notebook().put("phase", status.equals("limited") ? "limited" : "complete").put("evidence_path", evidence).put("completed_at", completedAt);
             tools.execute("write_file", new JSONObject().put("path", evidence).put("content", exported.toString(2)));

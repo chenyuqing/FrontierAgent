@@ -98,6 +98,27 @@ public final class Workspace {
         return text;
     }
 
+    JSONObject writeIntent(String name, JSONObject args, ResearchState notebook) throws Exception {
+        JSONObject fresh = new JSONObject();
+        if (name.equals("write_file")) {
+            String path = args.optString("path");
+            try { fresh.put(path, !resolve(path, true).exists()); } catch (IOException invalid) { /* execute reports the invalid path */ }
+        } else if (name.equals("finalize_answer") && notebook != null) {
+            JSONObject state = notebook.snapshot();
+            for (int revision = state.optInt("export_revision"); revision <= state.optInt("export_revision") + 1; revision++) {
+                String stem = "outputs/research-" + state.getString("id").substring(0, 8) + (revision == 0 ? "" : "-r" + (revision + 1));
+                for (String suffix : new String[]{".md", "-sources.json"}) fresh.put(stem + suffix, !resolve(stem + suffix, true).exists());
+            }
+        }
+        return fresh;
+    }
+    String recoverWrite(String path, String content, JSONObject intent) throws IOException {
+        File target = resolve(path, true);
+        if (target.isFile() && intent.optBoolean(path) && target.length() <= MAX_FILE_BYTES &&
+                java.util.Arrays.equals(Files.readAllBytes(target.toPath()), content.getBytes(StandardCharsets.UTF_8))) return "已核对并恢复 " + path;
+        return write(path, content);
+    }
+
     public String write(String path, String content) throws IOException {
         byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
         if (bytes.length > MAX_FILE_BYTES) throw new IOException("单个文件最多 1 MB");
@@ -139,6 +160,6 @@ public final class Workspace {
         Files.createDirectories(target.getParentFile().toPath());
         File temporary = new File(target.getPath() + ".tmp");
         Files.write(temporary.toPath(), text.getBytes(StandardCharsets.UTF_8));
-        Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
+        Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
     }
 }

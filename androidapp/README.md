@@ -1,13 +1,19 @@
-# FrontierAgent Android · 0.7.0（开发中）
+# FrontierAgent Android · 0.8.0
 
 独立运行的安卓应用：模型请求由手机直接发送到用户配置的在线接口，工具在手机上执行，
 不需要 Mac、FA 服务端或电脑保持开机。**这不是离线大模型**，对话和网页研究需要网络。
 
-[下载已发布的 APK](https://github.com/chenyuqing/FrontierAgent/releases)。0.7.0 当前仅完成本地构建与功能复查，尚未发布。构建产物（不加入 Git 源码）：`dist/FrontierAgent-android-0.7.0.apk`，内置 ARM64 和 x86_64 两种官方 CLI。
-`dist/FrontierAgent-android-0.7.0-arm64-v8a.apk` 仅包含 ARM64，功能相同，适合大多数现代安卓手机。
+[下载已发布的 APK](https://github.com/chenyuqing/FrontierAgent/releases)。构建产物（不加入 Git 源码）：`dist/FrontierAgent-android-0.8.0.apk`，内置 ARM64 和 x86_64 两种官方 CLI。
+`dist/FrontierAgent-android-0.8.0-arm64-v8a.apk` 仅包含 ARM64，功能相同，适合大多数现代安卓手机。
 这是本地开发签名的测试版本，不是应用商店发行包。
 最低系统要求 Android 8.0（API 26），且系统支持 64 位应用；当前实际验收环境是 Android 15（API 35）arm64 模拟器。
 尚未在用户的真实手机上验证。
+
+## 0.8.0：中断恢复、流式预览和草稿
+
+- 每个工具返回后保存结果和研究证据。重试时复用已完成的步骤，并核对中断时写入的文件。生图结果不明时提示检查，避免本次请求再次提交。
+- 直接 API 的 Chat Completions 和 Responses 可逐段预览回答，收到完整回复后再执行工具。兼容返回普通 JSON 的服务。CLI 继续使用整轮回复。
+- 未发送的输入按会话保存，切换会话或重新打开后恢复。
 
 ## 0.7.0：研究恢复与 PDF
 

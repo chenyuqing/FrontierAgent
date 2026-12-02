@@ -33,6 +33,25 @@ public final class AgentApp extends Application {
     private Workspace workspace;
     private String status = "准备就绪";
     public String draft = "";
+    private final Runnable draftSave = this::flushDraft;
+    public synchronized void setDraft(String value) {
+        if (value.equals(draft)) return;
+        draft = value; main.removeCallbacks(draftSave); main.postDelayed(draftSave, 400);
+    }
+    synchronized void flushDraft() {
+        main.removeCallbacks(draftSave);
+        if (session == null) return;
+        try { if (!draft.equals(session.optString("draft"))) { session.put("draft", draft); save(); } }
+        catch (Exception error) { status("保存草稿失败，请检查手机存储空间"); }
+    }
+    private volatile String preview = "";
+    private volatile Runnable previewListener;
+    void onPreview(Runnable listener) { previewListener = listener; }
+    String preview() { return preview; }
+    private void preview(String value) {
+        preview = value;
+        main.post(() -> { if (previewListener != null) previewListener.run(); });
+    }
     public static final String[] MODES = {"普通对话", "联网问答", "深度研究"};
     private int mode = 2;
 
@@ -70,14 +89,14 @@ public final class AgentApp extends Application {
     public synchronized int mode() { return mode; }
     public synchronized String researchScope() { return session.optString("research_scope", "web"); }
     public synchronized void setResearchScope(String scope) throws Exception {
-        if (busy || importing) throw new IOException("请在任务完成或停止后调整范围");
+        if (busy || importing || session.has("pending_group")) throw new IOException("请完成或恢复当前任务后调整范围");
         if (!Arrays.asList("web", "documents").contains(scope)) throw new IOException("研究范围无效");
         if (scope.equals(researchScope())) return;
         if (session.has("research_state")) throw new IOException("本会话已有研究证据；请新建会话后选择新的范围");
         session.put("research_scope", scope); save(); changed();
     }
     public synchronized void setMode(int value) throws Exception {
-        if (busy || importing) throw new IOException("请在任务完成或停止后切换模式");
+        if (busy || importing || session.has("pending_group")) throw new IOException("请完成或恢复当前任务后切换模式");
         if (value < 0 || value >= MODES.length) throw new IllegalArgumentException("模式无效");
         mode = value; session.put("mode", value); save();
         getSharedPreferences("preferences", MODE_PRIVATE).edit().putInt("mode", value).apply(); changed();
@@ -103,6 +122,7 @@ public final class AgentApp extends Application {
 
     public synchronized void newSession() throws Exception {
         if (busy || importing) throw new IOException("请先停止当前任务");
+        flushDraft();
         String id = UUID.randomUUID().toString();
         mode = getSharedPreferences("preferences", MODE_PRIVATE).getInt("mode", 2);
         session = new JSONObject().put("id", id).put("title", "新的会话").put("messages", new JSONArray())
@@ -116,6 +136,7 @@ public final class AgentApp extends Application {
         if (!file.getCanonicalFile().getParentFile().equals(new File(getFilesDir(), "sessions").getCanonicalFile())) {
             throw new IOException("会话路径无效");
         }
+        flushDraft();
         JSONObject loaded = new JSONObject(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8));
         AgentEngine.repairLegacySession(loaded);
         String id = UUID.fromString(loaded.getString("id")).toString();
@@ -130,7 +151,7 @@ public final class AgentApp extends Application {
             }
         }
         mode = loaded.optInt("mode", 2);
-        session = loaded; workspace = next; status = "已恢复会话"; draft = ""; save(); changed();
+        session = loaded; workspace = next; status = "已恢复会话"; draft = loaded.optString("draft"); save(); changed();
     }
 
     public synchronized void deleteSession(File file) throws Exception {
@@ -140,6 +161,7 @@ public final class AgentApp extends Application {
         UUID id=UUID.fromString(file.getName().substring(0,file.getName().length()-5));
         if(!file.getName().equals(id+".json"))throw new IOException("会话标识无效");
         boolean current=id.toString().equals(session.optString("id"));
+        if (current) flushDraft();
         SessionDeletion.delete(getFilesDir(),id);
         if(current)newSession();else changed();
     }
@@ -157,12 +179,16 @@ public final class AgentApp extends Application {
 
     synchronized void toolMessage(String name, JSONObject args, String result, boolean success) { toolMessage(name, args, result, success, -1); }
     synchronized void toolMessage(String name, JSONObject args, String result, boolean success, long elapsedMs) {
-        try {
+        try { appendTool(name, args, result, success, elapsedMs); save(); }
+        catch (Exception e) { status = "保存工具记录失败"; }
+        changed();
+    }
+    private void appendTool(String name, JSONObject args, String result, boolean success, long elapsedMs) throws Exception {
             String target = args.optString("query", args.optString("url", args.optString("path", args.optString("question_id", ""))));
             String label = AgentEngine.toolLabel(name).replace("正在", success ? "已" : "未完成：");
             String detail = result;
             if (success && (name.equals("web_search") || name.equals("web_open") || name.equals("read_file"))) {
-                JSONObject page = new JSONObject(result);
+                JSONObject page; try { page = new JSONObject(result); } catch (org.json.JSONException plain) { page = new JSONObject().put("text", result); }
                 String body = page.optString("text", "");
                 detail = page.optString("title", "网页来源") + "\n" + page.optString("url", "")
                         + "\n\n" + body.substring(0, Math.min(body.length(), 1200));
@@ -171,13 +197,11 @@ public final class AgentApp extends Application {
                     .put("content", label + (target.isEmpty() ? "" : " · " + target))
                     .put("detail", detail.substring(0, Math.min(detail.length(), 4000)))
                     .put("success", success).put("tool_name", name).put("tool_target", target).put("elapsed_ms", elapsedMs));
-            save();
-        } catch (Exception e) { status = "保存工具记录失败"; }
-        changed();
     }
 
     public synchronized void start(String text) throws Exception {
         if (busy || importing || text.trim().isEmpty()) return;
+        if (session.has("pending_group")) throw new IOException("请先重试上次请求以恢复工具记录，或新建会话");
         try { start(text, createModel(), false); }
         catch (Exception e) { preflightFailed(text, false, e); }
     }
@@ -191,18 +215,23 @@ public final class AgentApp extends Application {
     synchronized void retry(CancellableModel model) throws Exception { if (canRetry()) start(SessionRecovery.request(session), model, true); }
     private void preflightFailed(String text, boolean resuming, Exception error) throws Exception {
         session.put("pending_request", text);
-        if (!resuming) { session.put("pending_started", false); message("user", text); draft = ""; }
+        if (!resuming) { session.put("pending_started", false); message("user", text); draft = ""; flushDraft(); }
         message("notice", AgentEngine.safeError(error)); status("需要重试"); save(); changed();
     }
     synchronized void start(String text, CancellableModel selectedModel) throws Exception { start(text, selectedModel, false); }
     private synchronized void start(String text, CancellableModel selectedModel, boolean resuming) throws Exception {
         if (busy || importing || text.trim().isEmpty()) return;
+        if (!resuming && session.has("pending_group")) throw new IOException("请先恢复上次请求");
         if (text.length() > 16_000) throw new IOException("单次输入最多 16,000 字，请分段发送或导入文件");
         session.put("pending_request", text);
         if (!resuming) session.put("pending_started", false);
         ModelGroup selected = settings.selected("chat");
         String identity = selected == null ? "fixture" : selected.id + "|" + selected.endpoint + "|" + selected.model + "|" + selected.transport;
         if (!identity.equals(session.optString("model_identity"))) {
+            if (session.has("pending_group")) {
+                JSONObject pending = session.getJSONObject("pending_group");
+                pending.put("assistant", SessionRecovery.portable(new JSONArray().put(pending.getJSONObject("assistant"))).getJSONObject(0));
+            }
             session.put("history", SessionRecovery.portable(session.getJSONArray("history"))).put("model_identity", identity);
         }
         ModelGroup image = settings.selected("image");
@@ -216,9 +245,11 @@ public final class AgentApp extends Application {
         boolean useResearch = AgentEngine.webEnabled(mode, researchScope());
         boolean preferWeb = mode == 1;
         JSONObject savedResearch = session.optJSONObject("research_state");
+        JSONObject pending = session.optJSONObject("pending_group");
+        if (resuming && pending != null && pending.has("notebook")) savedResearch = pending.getJSONObject("notebook");
         ResearchState notebook = mode == 2 ? savedResearch != null ? new ResearchState(savedResearch) : new ResearchState(text, researchScope()) : null;
         if (notebook != null) {
-            if (savedResearch != null && (!resuming || !session.optBoolean("pending_started", true))) notebook.continueWith(text); else notebook.resume();
+            if (savedResearch != null && (!resuming || !session.optBoolean("pending_started", true))) notebook.continueWith(text); else if (pending == null) notebook.resume();
             session.put("research_state", notebook.snapshot());
         }
         if (!resuming) session.put("plan", "");
@@ -226,7 +257,8 @@ public final class AgentApp extends Application {
         if (session.getJSONArray("messages").length() == 0) session.put("title", text.substring(0, Math.min(text.length(), 28)));
         session.put("running", true);
         if (!resuming || !SessionRecovery.hasLastUser(session.getJSONArray("messages"), text)) message("user", text);
-        stopped = false; busy = true; status = "正在连接模型"; if (!resuming) draft = "";
+        stopped = false; busy = true; status = "正在连接模型"; if (!resuming) { draft = ""; flushDraft(); }
+        save();
         CountDownLatch ready = new CountDownLatch(1); foregroundReady = ready;
         try { startForegroundService(new Intent(this, AgentService.class)); }
         catch (Exception e) { busy = false; session.put("running", false); message("notice", "无法启动任务，请保持应用在前台后重试"); status("需要重试"); save(); return; }
@@ -235,6 +267,13 @@ public final class AgentApp extends Application {
                 // Even an immediately cancelled/failed task must wait for service promotion.
                 if (!ready.await(10, TimeUnit.SECONDS)) throw new IOException("任务通知启动超时，请保持应用在前台后重试");
                 AgentEngine.Tools tools = new AgentEngine.Tools() {
+                    public JSONObject prepare(String name, JSONObject args, ResearchState state) throws Exception {
+                        return taskWorkspace.writeIntent(name, args, state);
+                    }
+                    public AgentEngine.Tools recovering(JSONObject intent) {
+                        return (name, args) -> name.equals("write_file")
+                                ? taskWorkspace.recoverWrite(args.getString("path"), args.getString("content"), intent) : execute(name, args);
+                    }
                     public String imageAvailability() { return imageAvailability; }
                     public String execute(String name, JSONObject args) throws Exception {
                     String result = switch (name) {
@@ -267,17 +306,39 @@ public final class AgentApp extends Application {
                     return result;
                     }
                 };
+                if (taskClient instanceof ModelClient httpModel) httpModel.onPreview(value -> { if (!stopped) preview(value); });
                 new AgentEngine().run(taskClient, tools, new AgentEngine.Observer() {
                     public void status(String text) { AgentApp.this.status(text); }
                     public void message(String role, String text) { AgentApp.this.message(role, text); }
                     public void checkpoint(JSONArray history) throws Exception {
                         synchronized (AgentApp.this) { session.put("history", new JSONArray(history.toString())); save(); }
                     }
-                    public void completed() throws Exception { synchronized (AgentApp.this) { session.remove("pending_request"); save(); } }
-                    public boolean cancelled() { return stopped; }
-                    public void timedToolResult(String name, JSONObject args, String result, boolean success, long elapsedMs) {
-                        AgentApp.this.toolMessage(name, args, result, success, elapsedMs);
+                    public JSONObject pending() throws Exception {
+                        synchronized (AgentApp.this) { return pending == null ? null : new JSONObject(pending.toString()); }
                     }
+                    public void journal(JSONObject group) throws Exception {
+                        synchronized (AgentApp.this) { session.put("pending_group", new JSONObject(group.toString())); save(); }
+                    }
+                    public void result(JSONObject group, JSONObject state, String name, JSONObject args, String text, boolean success, long ms) throws Exception {
+                        synchronized (AgentApp.this) {
+                            session.put("pending_group", new JSONObject(group.toString()));
+                            if (state != null) session.put("research_state", new JSONObject(state.toString()));
+                            appendTool(name, args, text, success, ms); save(); changed();
+                        }
+                    }
+                    public void commitGroup(JSONArray history) throws Exception {
+                        synchronized (AgentApp.this) { session.remove("pending_group"); checkpoint(history); }
+                    }
+                    public void finish(JSONArray history, String text) throws Exception {
+                        synchronized (AgentApp.this) {
+                            session.put("history", new JSONArray(history.toString()));
+                            session.remove("pending_group"); session.remove("pending_request"); session.put("running", false);
+                            JSONObject entry = new JSONObject().put("role", "assistant").put("content", text);
+                            if (notebook != null) entry.put("research_id", notebook.snapshot().getString("id"));
+                            session.getJSONArray("messages").put(entry); save(); changed();
+                        }
+                    }
+                    public boolean cancelled() { return stopped; }
                     public void researchState(JSONObject value) throws Exception { AgentApp.this.researchState(value); }
                 }, previous, text, useResearch, notebook, resuming, preferWeb);
             } catch (Exception e) {
@@ -288,7 +349,7 @@ public final class AgentApp extends Application {
             } finally {
                 synchronized (this) {
                     stopService(new Intent(this, AgentService.class));
-                    busy = false; client = null; imageClient = null;
+                    busy = false; client = null; imageClient = null; preview("");
                     try { session.put("running", false); save(); } catch (Exception ignored) { status = "保存记录失败"; }
                 }
                 changed();
@@ -304,7 +365,7 @@ public final class AgentApp extends Application {
     }
 
     public void cancel() {
-        stopped = true;
+        stopped = true; preview("");
         CancellableModel active = client;
         if (active != null) active.cancel();
         ImageClient images = imageClient; if (images != null) images.cancel();

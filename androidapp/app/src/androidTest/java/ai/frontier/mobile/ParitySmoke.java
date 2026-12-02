@@ -24,6 +24,11 @@ public final class ParitySmoke extends Instrumentation {
             app = (AgentApp)activity.getApplication();
             ui(() -> { app.settings.clear(); app.newSession(); app.setMode(0); });
             require(app.settings.model().isEmpty(), "no default model");
+            File original = new File(app.getFilesDir(), "sessions/" + app.snapshot().getString("id") + ".json");
+            ui(() -> { app.setDraft("草稿 😀"); app.newSession(); });
+            require(app.draft.isEmpty(), "new session does not inherit draft");
+            ui(() -> app.load(original));
+            require(app.draft.equals("草稿 😀"), "session switch flushes and restores exact draft");
             ModelGroup first = group("模型 A", "fixture-a"), second = group("模型 B", "fixture-b");
             first.models.put("hidden-catalog-model");
             app.settings.saveGroup(first, "fixture-key-a", true); app.settings.saveGroup(second, "fixture-key-b", false);
@@ -60,6 +65,32 @@ public final class ParitySmoke extends Instrumentation {
             require(count(retried.getJSONArray("history"),"user")==1,"retry does not duplicate history user");
             require(app.draft.equals("尚未发送的草稿"),"retry preserves unsent draft");
             require(retried.getString("model_identity").contains("fixture-a"),"retry uses selected model identity");
+
+            // Resume the real Application from the disk boundary after write_file created its output.
+            File interrupted = new File(app.getFilesDir(), "sessions/" + retried.getString("id") + ".json");
+            String path = "outputs/recovered.md";
+            JSONObject args = new JSONObject().put("path", path).put("content", "恢复内容");
+            JSONObject call = new JSONObject().put("id", "recovery-write").put("type","function").put("function",
+                    new JSONObject().put("name","write_file").put("arguments",args.toString()));
+            JSONObject pending = new JSONObject().put("assistant", new JSONObject().put("role","assistant").put("tool_calls",new JSONArray().put(call)))
+                    .put("results",new JSONArray()).put("started", new JSONObject().put(path,true)).put("time","2026-12-02T00:00:00Z");
+            retried.put("running",true).put("pending_request","恢复文件").put("pending_started",true).put("pending_group",pending)
+                    .put("history", new JSONArray().put(new JSONObject().put("role","user").put("content","恢复文件")));
+            ui(() -> {
+                app.workspace().write(path, "恢复内容"); app.newSession();
+                Workspace.atomicWrite(interrupted, retried.toString()); app.load(interrupted);
+                app.retry(new CancellableModel() {
+                    public void cancel() {}
+                    public JSONObject chat(JSONArray messages, JSONArray tools) throws Exception {
+                        JSONObject result = messages.getJSONObject(messages.length()-1);
+                        if (!result.optString("tool_call_id").equals("recovery-write") || !result.getString("content").contains("已核对"))
+                            throw new IOException("missing verified write in recovered model round");
+                        return new JSONObject().put("content","文件恢复验收通过");
+                    }
+                });
+            }); waitDone();
+            require(!app.canRetry() && app.snapshot().getJSONArray("messages").toString().contains("文件恢复验收通过")
+                    && !app.snapshot().has("pending_group"), "Application recovers disk journal and commits only once");
 
             ui(() -> { app.newSession(); app.setMode(2); app.setResearchScope("documents"); app.start("离线研究",new Fixture(true,0)); }); waitDone();
             JSONObject before=app.snapshot().getJSONObject("research_state");

@@ -35,6 +35,7 @@ public final class CoreSmoke {
         public boolean cancelled() { return cancel; }
     }
     public static void main(String[] args) throws Exception {
+        InterruptionChecks.run();
         assertions += RecoveryChecks.run();
         assertions += ParityChecks.run();
         assertions += WebChatChecks.run();
