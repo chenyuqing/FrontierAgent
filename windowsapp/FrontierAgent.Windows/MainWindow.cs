@@ -15,7 +15,7 @@ internal sealed class MainWindow : Window
 {
     private Settings settings;
     private Conversation current = new();
-    private readonly List<Conversation> sessions;
+    private readonly List<Store.Summary> sessions;
     private BridgeProcess? bridge;
     private string signature = "";
     private readonly BrowserHost browser = new();
@@ -28,6 +28,7 @@ internal sealed class MainWindow : Window
     private readonly TextBlock status = Label("准备开始研究");
     private readonly Button send, retry, stop;
     private readonly DispatcherTimer timer;
+    private readonly DispatcherTimer draftTimer = new() { Interval = TimeSpan.FromMilliseconds(450) };
     private bool dirty, changing, closing, updatingMode, navigating, sending, stopRequested;
     private readonly Dictionary<string, ApprovalWindow> approvals = [];
     private readonly Dictionary<Entry, (string Text, FrameworkElement View)> entryViews = [];
@@ -45,7 +46,7 @@ internal sealed class MainWindow : Window
         sidebar.Children.Add(Button("设置", () => EditSettings()));
         sidebar.Children.Add(Button("安装与使用说明", () => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "WINDOWS-README.md")) { UseShellExecute = true })));
         sidebar.Children.Add(Label("最近研究", 12)); sidebar.Children.Add(history);
-        history.SelectionChanged += async (_, _) => { if (!changing && history.SelectedItem is Conversation c && c != current) await SelectAsync(c); };
+        history.SelectionChanged += async (_, _) => { if (!changing && history.SelectedItem is Store.Summary c && c.Id != current.Id) await SelectAsync(c); };
         var main = new DockPanel(); layout.Children.Add(main);
         var top = new WrapPanel { Margin = new Thickness(0, 0, 0, 12) }; DockPanel.SetDock(top, Dock.Top); main.Children.Add(top);
         top.Children.Add(models); models.SelectionChanged += (_, _) => { if (models.SelectedItem is ModelChoice c) { settings.GroupId = c.GroupId; settings.Model = c.Model; Store.SaveSettings(settings); } };
@@ -67,6 +68,13 @@ internal sealed class MainWindow : Window
         scroll.Content = messages; main.Children.Add(scroll);
         draft.PreviewKeyDown += async (_, e) => { if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control) { e.Handled = true; await SendAsync(false); } };
         timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) }; timer.Tick += (_, _) => { if (dirty) Render(); }; timer.Start();
+        draft.TextChanged += (_, _) =>
+        {
+            if (current.Draft == draft.Text) return;
+            current.Draft = draft.Text;
+            draftTimer.Stop(); draftTimer.Start();
+        };
+        draftTimer.Tick += (_, _) => FlushDraft();
         Closing += OnClosing;
         RefreshModels(); RefreshHistory(); Render();
     }
@@ -75,7 +83,20 @@ internal sealed class MainWindow : Window
         var choices = ModelChoice.From(settings); models.ItemsSource = choices;
         models.SelectedItem = choices.Find(c => c.GroupId == settings.GroupId && c.Model == settings.Model) ?? choices.FirstOrDefault();
     }
-    private void RefreshHistory() { changing = true; history.ItemsSource = null; history.ItemsSource = sessions; history.SelectedItem = current; changing = false; }
+    private void RefreshHistory() { changing = true; history.ItemsSource = null; history.ItemsSource = sessions; history.SelectedItem = sessions.Find(x => x.Id == current.Id); changing = false; }
+    private void Persist()
+    {
+        var summary = Store.Save(current);
+        sessions.RemoveAll(x => x.Id == current.Id);
+        sessions.Insert(0, summary);
+        RefreshHistory();
+    }
+    private void FlushDraft()
+    {
+        if (!draftTimer.IsEnabled) return;
+        draftTimer.Stop();
+        if (current.Draft.Length > 0 || current.Entries.Count > 0 || sessions.Any(x => x.Id == current.Id)) Persist();
+    }
     private void EditSettings()
     {
         var window = new SettingsWindow(settings) { Owner = this };
@@ -86,15 +107,16 @@ internal sealed class MainWindow : Window
         if (navigating || closing || sending) return;
         if (current.Running) { MessageBox.Show(this, "请先停止当前研究。", "FA"); return; }
         navigating = true; Render();
-        try { await DisconnectAsync(); current = new(); draft.Text = ""; }
+        try { await DisconnectAsync(); FlushDraft(); current = new(); draft.Text = ""; }
         finally { navigating = false; RefreshHistory(); Render(); }
     }
-    private async Task SelectAsync(Conversation c)
+    private async Task SelectAsync(Store.Summary c)
     {
         if (navigating || closing || sending) { RefreshHistory(); return; }
         if (current.Running) { RefreshHistory(); MessageBox.Show(this, "请先停止当前研究。", "FA"); return; }
         navigating = true; Render();
-        try { await DisconnectAsync(); current = c; }
+        try { await DisconnectAsync(); FlushDraft(); current = Store.Open(c.Id); draft.Text = current.Draft; }
+        catch (Exception e) { MessageBox.Show(this, e.Message, "无法打开会话"); }
         finally { navigating = false; RefreshHistory(); Render(); }
     }
     private async Task DisconnectAsync()
@@ -115,7 +137,7 @@ internal sealed class MainWindow : Window
             if (bridge != client) return;
             CloseApprovals();
             ready?.TrySetResult(false);
-            if (current.Running) { current.Failed = true; current.Running = false; current.Entries.Add(new() { Role = "error", Text = lastDiagnostic.Length > 0 ? lastDiagnostic : $"研究进程已退出（{code}）。可以切换模型后重试。" }); dirty = true; }
+            if (current.Running) { current.MarkInterrupted(); Persist(); dirty = true; }
         });
         await client.StartAsync(settings, current);
         if (!await ready.Task.WaitAsync(TimeSpan.FromSeconds(45))) throw new IOException(lastDiagnostic.Length > 0 ? lastDiagnostic : "研究引擎没有就绪，请检查设置。");
@@ -129,25 +151,24 @@ internal sealed class MainWindow : Window
         {
             _ = settings.EnvironmentOverlay();
             if (current.Workspace.Length == 0) current.Workspace = settings.Workspace;
-            if (!sessions.Contains(current)) { sessions.Insert(0, current); RefreshHistory(); }
             if (!isRetry) { current.Begin(text); draft.Clear(); } else { current.Failed = false; current.Running = true; current.Progress = "使用当前模型重试…"; }
-            Render(); await ConnectAsync();
+            draftTimer.Stop(); Persist(); Render(); await ConnectAsync();
             if (stopRequested)
             {
                 current.Running = false; current.Progress = "已停止，可继续研究";
-                Store.Save(current); return;
+                Persist(); return;
             }
             await bridge!.SendAsync(new { t = "task", text });
             // A click during the pipe write must land after the task command.
             if (stopRequested) await bridge.SendAsync(new { t = "stop" });
-            Store.Save(current);
+            Persist();
         }
         catch (Exception e)
         {
             await DisconnectAsync();
             current.Running = false; current.Failed = true;
             current.Entries.Add(new() { Role = "error", Text = e.Message }); current.Progress = "任务未完成，可切换模型重试";
-            Render();
+            Persist(); Render();
         }
         finally { sending = false; Render(); }
     }
@@ -222,7 +243,7 @@ internal sealed class MainWindow : Window
         }
         if (type is "task_end" or "stopping" or "exit") CloseApprovals();
         current.Apply(e); if (type == "hello") ready?.TrySetResult(true); if (type == "error" && ready?.Task.IsCompleted == false) { lastDiagnostic = e.Text("msg"); ready.TrySetResult(false); }
-        dirty = true; if (type is "task_end" or "final" or "error") { Store.Save(current); RefreshHistory(); }
+        dirty = true; if (type is "hello" or "tool_call" or "tool_result" or "task_end" or "final" or "error") Persist();
     }
     private void Render()
     {
@@ -249,7 +270,7 @@ internal sealed class MainWindow : Window
         foreach (var stale in entryViews.Keys.Where(e => !current.Entries.Contains(e)).ToArray()) entryViews.Remove(stale);
         status.Text = current.Progress; retry.Visibility = current.Failed && current.LastRequest.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         send.IsEnabled = !current.Running && !navigating && !sending; retry.IsEnabled = send.IsEnabled; stop.IsEnabled = current.Running && !stopRequested;
-        history.IsEnabled = !navigating && !sending;
+        history.IsEnabled = !navigating && !sending; draft.IsEnabled = !navigating;
         updatingMode = true;
         mode.SelectedIndex = current.ResearchMode(settings.Mode) == "agent_team" ? 1 : 0;
         updatingMode = false;
@@ -280,7 +301,7 @@ internal sealed class MainWindow : Window
             e.Cancel = true; WindowState = WindowState.Minimized;
             status.Text = "研究继续在后台运行；停止任务后可关闭应用。"; return;
         }
-        e.Cancel = true; closing = true; timer.Stop(); Store.SaveSettings(settings); if (current.Entries.Count > 0) Store.Save(current);
+        e.Cancel = true; closing = true; timer.Stop(); FlushDraft(); Store.SaveSettings(settings);
         await DisconnectAsync(); Close();
     }
 }

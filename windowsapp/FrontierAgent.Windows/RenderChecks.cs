@@ -119,9 +119,21 @@ internal static class RenderChecks
             stop.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             PumpUntil(() => start.IsEnabled);
             if (!Children<TextBlock>(window).Any(x => x.Text == "已停止，可继续研究")) throw new Exception("Startup stop was lost.");
-            var chat = Store.Conversations().Single();
+            var chat = Store.Open(Store.Conversations().Single().Id);
             if (chat.Failed || chat.Entries.Count != 1 || chat.Entries[0].Role != "user" || chat.SessionId.Length == 0)
                 throw new Exception("Startup cancellation sent a task or lost its resumable session.");
+            draft.Text = "切换研究前保留的草稿";
+            Children<Button>(window).Single(x => Equals(x.Content, "＋ 新研究")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            PumpUntil(() => draft.Text.Length == 0);
+            var list = Children<ListBox>(window).Single();
+            list.SelectedIndex = 0;
+            PumpUntil(() => draft.Text == "切换研究前保留的草稿");
+            chat = Store.Open(chat.Id);
+            chat.Running = true; Store.Save(chat);
+            var recovered = Store.Open(chat.Id);
+            if (recovered.Running || !recovered.Failed || recovered.SessionId != chat.SessionId ||
+                Store.Open(chat.Id).Entries.Count != recovered.Entries.Count)
+                throw new Exception("Interrupted research was replayed or recovery was not persisted.");
             window.Close(); PumpUntil(() => !window.IsVisible);
             window = null;
         }

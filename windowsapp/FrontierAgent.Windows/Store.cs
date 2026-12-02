@@ -17,15 +17,64 @@ internal static class Store
         return settings;
     }
     public static void SaveSettings(Settings settings) => Atomic(SettingsPath, Protect(JsonSerializer.SerializeToUtf8Bytes(settings), true));
-    public static List<Conversation> Conversations() => Directory.Exists(Root)
-        ? Directory.EnumerateFiles(Root, "chat-*.json").OrderByDescending(File.GetLastWriteTimeUtc)
-            .Select(ReadConversation).OfType<Conversation>().ToList() : [];
-    private static Conversation? ReadConversation(string path)
+    internal sealed record Summary(string Id, string Title, long Modified, long Size)
     {
-        try { return JsonSerializer.Deserialize<Conversation>(File.ReadAllText(path)); }
-        catch (JsonException) { return null; }
+        public override string ToString() => Title;
     }
-    public static void Save(Conversation c) => Atomic(Path.Combine(Root, $"chat-{c.Id}.json"), JsonSerializer.SerializeToUtf8Bytes(c));
+
+    private static string ChatPath(string id) => Path.Combine(Root, $"chat-{Guid.ParseExact(id, "N"):N}.json");
+    private static string IndexPath(string id) => Path.Combine(Root, $"summary-{id}.json");
+
+    public static List<Summary> Conversations()
+    {
+        var items = new List<Summary>();
+        if (!Directory.Exists(Root)) return items;
+        foreach (var path in Directory.EnumerateFiles(Root, "chat-*.json"))
+        {
+            var id = Path.GetFileNameWithoutExtension(path)[5..];
+            if (!Guid.TryParseExact(id, "N", out _)) continue;
+            var info = new FileInfo(path);
+            Summary? item = null;
+            try { if (File.Exists(IndexPath(id))) item = JsonSerializer.Deserialize<Summary>(File.ReadAllBytes(IndexPath(id))); }
+            catch (JsonException) { }
+            if (item == null || item.Id != id || item.Modified != info.LastWriteTimeUtc.Ticks || item.Size != info.Length)
+            {
+                try { item = WriteSummary(Read(id), info); }
+                catch (JsonException) { continue; }
+            }
+            items.Add(item);
+        }
+        return items.OrderByDescending(x => x.Modified).ToList();
+    }
+
+    private static Conversation Read(string id)
+    {
+        var c = JsonSerializer.Deserialize<Conversation>(File.ReadAllBytes(ChatPath(id)));
+        if (c == null || c.Id != id) throw new JsonException("会话标识不匹配");
+        return c;
+    }
+
+    public static Conversation Open(string id)
+    {
+        var c = Read(id);
+        if (c.Running) { c.MarkInterrupted(); Save(c); }
+        return c;
+    }
+
+    public static Summary Save(Conversation c)
+    {
+        var path = ChatPath(c.Id);
+        Atomic(path, JsonSerializer.SerializeToUtf8Bytes(c));
+        return WriteSummary(c, new FileInfo(path));
+    }
+
+    private static Summary WriteSummary(Conversation c, FileInfo info)
+    {
+        var title = c.Entries.Count == 0 && c.Draft.Length > 0 ? "草稿 · " + c.Draft.Trim()[..Math.Min(28, c.Draft.Trim().Length)] : c.Title;
+        var item = new Summary(c.Id, title, info.LastWriteTimeUtc.Ticks, info.Length);
+        Atomic(IndexPath(c.Id), JsonSerializer.SerializeToUtf8Bytes(item));
+        return item;
+    }
     private static void Atomic(string path, byte[] data)
     {
         Directory.CreateDirectory(Root); File.WriteAllBytes(path + ".tmp", data); File.Move(path + ".tmp", path, true);

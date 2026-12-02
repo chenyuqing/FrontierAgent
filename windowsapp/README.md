@@ -1,4 +1,4 @@
-# FA Windows 原生客户端 0.2.1（预览）
+# FA Windows 原生客户端 0.3.0（预览）
 
 Windows 10/11 x64 原生 WPF 客户端。安装包内置 .NET、FA 研究引擎、Python 3.12.10、
 Git/Bash 和 Codex CLI 0.172.0，无需安装 WSL、Python、Node.js 或另行下载 CLI。
@@ -6,7 +6,7 @@ Git/Bash 和 Codex CLI 0.172.0，无需安装 WSL、Python、Node.js 或另行�
 
 ## 首次使用
 
-1. 运行 `FrontierAgent-windows-0.2.1-x64-Setup.exe`，或解压便携 ZIP 后运行 `FrontierAgent.exe`。
+1. 运行 `FrontierAgent-windows-0.3.0-x64-Setup.exe`，或解压便携 ZIP 后运行 `FrontierAgent.exe`。
 2. 打开设置，选择研究文件夹；默认是用户目录下的 `FA-Workspace`。点击“检查研究环境”。
 3. 使用 API 时，在模型组填写端点、密钥和模型；使用 Codex 时，点击“登录 Codex”，
    按官方设备授权提示操作，再添加 `codex_cli` 模型组并填写模型 ID。
@@ -18,6 +18,8 @@ Git/Bash 和 Codex CLI 0.172.0，无需安装 WSL、Python、Node.js 或另行�
 
 ## 使用与升级
 
+- 输入草稿按会话自动保存。最近研究按摘要加载，选择会话后读取完整记录。
+- 研究进程中断后，打开原会话可检查工具记录与输出文件，再决定是否重试。
 - Ctrl+Enter 发送；失败后可换模型并重试上一条请求。
 - 研究模式随会话保存；继续旧会话使用其原模式，切换深度/团队研究请新建研究。
 - 原生工具执行仍保留 FA 审批，以当前 Windows 用户权限运行。

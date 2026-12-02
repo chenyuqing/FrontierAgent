@@ -1,4 +1,4 @@
-#define AppVersion "0.2.1"
+#define AppVersion "0.3.0"
 [Setup]
 AppId={{6B81FCA1-6403-428C-B82F-EDBE404261AF}
 AppName=FrontierAgent

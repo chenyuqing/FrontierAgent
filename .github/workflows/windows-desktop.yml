@@ -2,7 +2,7 @@ name: Windows native desktop
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, 'codex/android-windows-recovery']
     paths: ['windowsapp/**', 'apodex/**', 'frontier_agent/**', 'plugins/**', 'workflows/**', 'pyproject.toml', 'uv.lock', '.github/workflows/windows-desktop.yml']
   pull_request:
     paths: ['windowsapp/**', 'apodex/**', 'frontier_agent/**', 'plugins/**', 'workflows/**', 'pyproject.toml', 'uv.lock', '.github/workflows/windows-desktop.yml']
@@ -67,7 +67,7 @@ jobs:
           }
           & "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe" windowsapp/Scripts/setup.iss
           if ($LASTEXITCODE -ne 0) { throw 'Installer build failed' }
-          Compress-Archive -Path windowsapp/dist/app/* -DestinationPath windowsapp/dist/FrontierAgent-windows-0.2.1-x64.zip
+          Compress-Archive -Path windowsapp/dist/app/* -DestinationPath windowsapp/dist/FrontierAgent-windows-0.3.0-x64.zip
           Get-ChildItem windowsapp/dist -File | Where-Object { $_.Extension -in '.zip', '.exe' } | ForEach-Object {
             (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower() + '  ' + $_.Name
           } | Set-Content windowsapp/dist/SHA256SUMS.txt
@@ -75,7 +75,7 @@ jobs:
         shell: pwsh
         run: |
           $installDir = Join-Path $env:RUNNER_TEMP 'FA 安装 & space'
-          $setup = Start-Process windowsapp/dist/FrontierAgent-windows-0.2.1-x64-Setup.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$installDir`"" -Wait -PassThru
+          $setup = Start-Process windowsapp/dist/FrontierAgent-windows-0.3.0-x64-Setup.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$installDir`"" -Wait -PassThru
           if ($setup.ExitCode -ne 0) { throw "Install failed: $($setup.ExitCode)" }
           $check = Start-Process (Join-Path $installDir 'FrontierAgent.exe') -ArgumentList '--render-check', "$PWD/windowsapp/artifacts/installed" -Wait -PassThru
           if ($check.ExitCode -ne 0 -or -not (Test-Path windowsapp/artifacts/installed/result.txt)) { Get-Content windowsapp/artifacts/installed/render-error.txt -ErrorAction SilentlyContinue; throw 'Installed app failed to render' }

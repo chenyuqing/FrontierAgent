@@ -22,7 +22,8 @@ public sealed class Conversation
     public bool Failed { get; set; }
     public List<Entry> Entries { get; set; } = [];
     public string Report { get; set; } = "";
-    [System.Text.Json.Serialization.JsonIgnore] public bool Running { get; set; }
+    public string Draft { get; set; } = "";
+    public bool Running { get; set; }
     [System.Text.Json.Serialization.JsonIgnore] public string Progress { get; set; } = "就绪";
     public override string ToString() => Title;
 
@@ -33,6 +34,14 @@ public sealed class Conversation
         // include it; the next hello remains authoritative for resumed state.
         var match = System.Text.RegularExpressions.Regex.Match(SessionId, @"-(react|agent_team)-[a-f0-9]{4}$");
         return match.Success ? match.Groups[1].Value : fallback;
+    }
+
+    public void MarkInterrupted()
+    {
+        Running = false;
+        Failed = true;
+        Progress = "任务已中断，请先检查工具记录和输出文件";
+        Add("error", Progress + "。重试上一条可能再次执行已开始的工具。");
     }
 
     public void Begin(string request)
