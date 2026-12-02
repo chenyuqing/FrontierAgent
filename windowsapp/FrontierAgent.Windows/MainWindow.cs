@@ -302,6 +302,6 @@ internal sealed class MainWindow : Window
             status.Text = "研究继续在后台运行；停止任务后可关闭应用。"; return;
         }
         e.Cancel = true; closing = true; timer.Stop(); FlushDraft(); Store.SaveSettings(settings);
-        await DisconnectAsync(); Close();
+        await DisconnectAsync(); Dispatcher.BeginInvoke(new Action(Close));
     }
 }
